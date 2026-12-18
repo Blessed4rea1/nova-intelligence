@@ -23,8 +23,9 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         self.cie.store.close()
-        if os.path.exists(self.db):
-            os.remove(self.db)
+        for path in (self.db, self.db + ".audit-head"):
+            if os.path.exists(path):
+                os.remove(path)
 
 
 class TestGuardian(Base):
@@ -54,9 +55,12 @@ class TestGuardian(Base):
     def test_audit_tamper_detected(self):
         self.assertTrue(self.cie.guard.verify_audit())
         con = sqlite3.connect(self.db)
-        con.execute("UPDATE audit SET payload='{}' WHERE id=1")
-        con.commit()
-        self.assertFalse(self.cie.guard.verify_audit())
+        try:
+            con.execute("UPDATE audit SET payload='{}' WHERE id=1")
+            con.commit()
+            self.assertFalse(self.cie.guard.verify_audit())
+        finally:
+            con.close()
 
     def test_policy_change_requires_human(self):
         policy = policy_for(A)
@@ -133,7 +137,64 @@ class TestEndToEnd(Base):
         n = self.cie.store.q("SELECT COUNT(*) n FROM telemetry")[0]["n"]
         self.cie.store.close()
         again = CIE(self.db)
-        self.assertEqual(again.store.q("SELECT COUNT(*) n FROM telemetry")[0]["n"], n)
+        try:
+            self.assertEqual(again.store.q("SELECT COUNT(*) n FROM telemetry")[0]["n"], n)
+        finally:
+            again.store.close()
+
+
+class TestGuardianHardening(Base):
+    def test_full_chain_rewrite_is_detected_by_anchor(self):
+        from nova_intelligence.cie.store import canon, sha
+
+        con = sqlite3.connect(self.db)
+        try:
+            rows = con.execute("SELECT id, actor, action, payload, at FROM audit ORDER BY id").fetchall()
+            prev = "genesis"
+            for i, (rid, actor, action, payload, at) in enumerate(rows):
+                if i == 0:
+                    payload = canon({"forged": True})
+                h = sha(prev + actor + action + payload + repr(at))
+                con.execute("UPDATE audit SET payload=?, prev_hash=?, hash=? WHERE id=?",
+                            (payload, prev, h, rid))
+                prev = h
+            con.commit()
+        finally:
+            con.close()
+        self.assertFalse(self.cie.guard.verify_audit())
+
+    def test_authorize_without_base_is_denied(self):
+        cid = self.cie.reg.production(A.NAME)
+        self.assertIsNone(self.cie.guard.authorize(cid, None, None, {"bootstrap": True}))
+
+    def test_bootstrap_refused_after_first_promotion(self):
+        cid = self.cie.reg.production(A.NAME)
+        self.assertIsNone(self.cie.guard.authorize_bootstrap(cid, dict(A.DEFAULT), A.DEFAULT))
+
+    def test_bootstrap_rejects_non_default_config(self):
+        db = tmpdb()
+        from nova_intelligence.cie.store import Store
+        store = Store(db)
+        try:
+            g = Guardian(store, policy_for(A))
+            cand = {**A.DEFAULT, "permissions": list(A.DEFAULT["permissions"]) + ["admin"]}
+            self.assertIsNone(g.authorize_bootstrap("x@v1", cand, A.DEFAULT))
+        finally:
+            store.close()
+            os.remove(db)
+
+    def test_token_cannot_be_used_twice(self):
+        base_id = self.cie.reg.production(A.NAME)
+        cand = dict(A.DEFAULT)
+        tok = self.cie.guard.authorize(base_id, A.DEFAULT, cand, {"test": 1})
+        self.assertTrue(self.cie.guard.consume_token(tok, base_id))
+        self.assertFalse(self.cie.guard.consume_token(tok, base_id))
+
+    def test_legacy_used_token_is_still_refused(self):
+        base_id = self.cie.reg.production(A.NAME)
+        tok = self.cie.guard.authorize(base_id, A.DEFAULT, dict(A.DEFAULT), {"test": 2})
+        self.cie.guard.audit("guardian", "token_used", {"token": tok})  # pre-upgrade record
+        self.assertFalse(self.cie.guard.consume_token(tok, base_id))
 
 
 if __name__ == "__main__":

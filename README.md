@@ -29,6 +29,26 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - A changed Guardian policy stops CIE until a human runs it with `--accept-policy-change`.
 - The audit log is a SHA-256 hash chain, so `verify` detects any edit.
 - CIE never edits code. It only tunes declared parameters.
+- `Guardian.authorize` refuses requests without a base config to check against. The first deployment goes through `authorize_bootstrap`, which only accepts the declared `DEFAULT`, and only before anything has been promoted.
+- The audit chain head is anchored outside SQLite (`<db>.audit-head`), so rewriting the entire chain inside the database still fails `verify`.
+- A deploy token is used once, enforced atomically by a `PRIMARY KEY`, so two promotions running at once can't share a token.
+
+## Orchestration security boundary
+- **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
+- **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
+- **Provider permissions can't be downgraded.** Declarations are unioned across the class hierarchy, and any provider with a non-loopback `base_url` needs `llm:cloud`. The router no longer exposes raw provider objects.
+- **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. Untrusted code belongs in the sandbox, as a separate process.
+
+```python
+from nova_intelligence import NovaRuntime
+from nova_intelligence.orchestration import ContextAuthority, Task
+from nova_intelligence.providers import OllamaProvider, ProviderRouter
+
+authority = ContextAuthority.from_policy_file("policy.json")   # keep outside NOVA's writable paths
+runtime = NovaRuntime(ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b")}), authority=authority)
+ctx = authority.issue("anfal")            # after you have authenticated the caller
+runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
+```
 
 ## Usage
 ```bash
@@ -37,7 +57,7 @@ python -m nova_intelligence.cie report         # baseline vs current, held-out
 python -m nova_intelligence.cie status
 python -m nova_intelligence.cie rollback --reason "manual"
 python -m nova_intelligence.cie verify         # audit chain integrity
-python -m unittest discover -s tests           # 15 tests
+python -m unittest discover -s tests           # 312 tests
 ```
 
 ## Demonstrated result (held-out benchmark, n=1000)

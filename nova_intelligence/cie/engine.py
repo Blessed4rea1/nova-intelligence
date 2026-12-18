@@ -62,7 +62,8 @@ class CIE:
         self.cls, self.name = agent_cls, agent_cls.NAME
         self.store = Store(db_path)
         self.tel = Telemetry(self.store)
-        self.guard = Guardian(self.store, policy_for(agent_cls))
+        anchor = None if db_path == ":memory:" else str(db_path) + ".audit-head"
+        self.guard = Guardian(self.store, policy_for(agent_cls), anchor_path=anchor)
         self.guard.check_policy_pin(accept_policy_change)
         self.reg = Registry(self.store, self.guard)
         self.train = generate(400, SEEDS["train"])
@@ -75,7 +76,7 @@ class CIE:
         self.live_batch, self.k = live_batch, candidates_per_cycle
         if self.reg.production(self.name) is None:
             cid = self.reg.register(self.name, agent_cls.DEFAULT, note="baseline")
-            tok = self.guard.authorize(cid, None, None, {"bootstrap": True})
+            tok = self.guard.authorize_bootstrap(cid, self.reg.get(cid), agent_cls.DEFAULT)
             self.reg.promote(self.name, cid, tok, "bootstrap baseline", status="production")
 
     @property

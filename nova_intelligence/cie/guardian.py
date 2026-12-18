@@ -5,6 +5,8 @@ policy is derived from the agent's declared SCHEMA/IMMUTABLE and pinned by
 hash: if the policy changes, CIE refuses to run until a human accepts it.
 """
 import json
+import os
+import sqlite3
 import time
 from dataclasses import dataclass, field
 
@@ -30,10 +32,39 @@ def policy_for(agent_cls):
 
 
 class Guardian:
-    def __init__(self, store, policy):
+    def __init__(self, store, policy, anchor_path=None):
         self.s = store
         self.policy = policy
         self.policy_hash = sha(canon(policy))
+        # The anchor file records the audit chain head outside SQLite, so
+        # rewriting the whole chain inside the database is detected.
+        self.anchor_path = anchor_path
+        if anchor_path and not os.path.exists(anchor_path):
+            self._write_anchor()
+
+    # ---- audit anchor -----------------------------------------------------
+    def _head(self):
+        rows = self.s.q("SELECT COUNT(*) n FROM audit")
+        last = self.s.q("SELECT hash FROM audit ORDER BY id DESC LIMIT 1")
+        return {"count": rows[0]["n"], "hash": last[0]["hash"] if last else "genesis"}
+
+    def _write_anchor(self):
+        if not self.anchor_path:
+            return
+        tmp = self.anchor_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(canon(self._head()))
+        os.replace(tmp, self.anchor_path)
+
+    def anchor_matches(self):
+        if not self.anchor_path:
+            return True
+        try:
+            with open(self.anchor_path, encoding="utf-8") as fh:
+                anchored = json.loads(fh.read())
+        except (OSError, ValueError):
+            return False
+        return anchored == self._head()
 
     # ---- audit log (hash chain) -------------------------------------------
     def audit(self, actor, action, payload):
@@ -44,6 +75,7 @@ class Guardian:
         h = sha(prev + actor + action + body + repr(at))
         self.s.x("INSERT INTO audit(actor,action,payload,prev_hash,hash,at) VALUES(?,?,?,?,?,?)",
                  (actor, action, body, prev, h, at))
+        self._write_anchor()
         return h
 
     def verify_audit(self):
@@ -54,7 +86,7 @@ class Guardian:
             if sha(prev + r["actor"] + r["action"] + r["payload"] + repr(r["at"])) != r["hash"]:
                 return False
             prev = r["hash"]
-        return True
+        return self.anchor_matches()
 
     # ---- policy pin -------------------------------------------------------
     def check_policy_pin(self, accept_change=False):
@@ -103,11 +135,31 @@ class Guardian:
 
     # ---- deployment authorisation -----------------------------------------
     def authorize(self, config_id, base, cand, evidence):
-        g = self.check_config(base, cand) if base is not None else GuardResult(True)
+        if base is None or cand is None:
+            self.audit("guardian", "authorize_denied",
+                       {"config": config_id, "reasons": ["no base config to check against"]})
+            return None
+        g = self.check_config(base, cand)
         if not g.ok:
             self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": g.reasons})
             return None
-        token = sha(config_id + canon(evidence) + repr(time.time()))
+        return self._issue(config_id, evidence)
+
+    def authorize_bootstrap(self, config_id, cand, default):
+        """Authorise the very first deployment only, and only of the default."""
+        reasons = []
+        if self.s.q("SELECT 1 FROM audit WHERE action='promote' LIMIT 1"):
+            reasons.append("bootstrap refused: a config was already promoted")
+        if cand != default:
+            reasons.append("bootstrap config must equal the declared DEFAULT")
+        reasons += self.check_config(default, cand).reasons
+        if reasons:
+            self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": reasons})
+            return None
+        return self._issue(config_id, {"bootstrap": True})
+
+    def _issue(self, config_id, evidence):
+        token = sha(config_id + canon(evidence) + repr(time.time()) + os.urandom(16).hex())
         self.audit("guardian", "authorize_deploy", {"config": config_id, "token": token,
                                                     "evidence": evidence})
         return token
@@ -116,9 +168,15 @@ class Guardian:
         rows = self.s.q("SELECT payload FROM audit WHERE action='authorize_deploy'")
         valid = any(p["config"] == config_id and p["token"] == token
                     for p in (json.loads(r["payload"]) for r in rows))
-        used = self.s.q("SELECT 1 FROM audit WHERE action='token_used' AND payload=?",
-                        (canon({"token": token}),))
-        if not valid or used:
+        # Tokens used before the used_tokens table existed are only in the audit log.
+        legacy_used = self.s.q("SELECT 1 FROM audit WHERE action='token_used' AND payload=?",
+                               (canon({"token": token}),))
+        if not valid or legacy_used:
+            return False
+        try:
+            # PRIMARY KEY makes use-once atomic even under concurrent promotes.
+            self.s.x("INSERT INTO used_tokens(token, at) VALUES(?, ?)", (token, time.time()))
+        except sqlite3.IntegrityError:
             return False
         self.audit("guardian", "token_used", {"token": token})
         return True

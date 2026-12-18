@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS experiments(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, payload TEXT,
   prev_hash TEXT, hash TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS used_tokens(
+  token TEXT PRIMARY KEY, at REAL);
 """
 
 

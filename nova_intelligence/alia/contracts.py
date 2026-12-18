@@ -1,249 +1,245 @@
-"""ALIAAdapter Stage 1: interface, data contracts, allowlist, isolation rules.
-
-Design only. Nothing here imports, starts or touches ALIA. Grounded in
-ALIA config.py @193fc7b: every setting is read from the environment at
-import time, so isolation = a separate process started with a curated,
-clean environment (never os.environ) pointing at a throwaway database.
-"""
+﻿
+"""Data contracts for the isolated NOVA–ALIA integration."""
 from __future__ import annotations
 
-import hashlib
-import json
-import re
-from dataclasses import asdict, dataclass, field
-from enum import Enum
-from pathlib import Path
-from typing import Any, Protocol
-
-SPEC_VERSION = "1.1"
+import math
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Mapping, Optional, Tuple
 
 
-# ----------------------------------------------------------------- interface
-class ALIAAdapter(Protocol):
-    """Controlled interface to an isolated ALIA test instance. Synchronous.
-    No method can promote anything: promotion stays with CIE's Guardian gate
-    plus a human."""
-
-    def health_check(self) -> dict[str, Any]:
-        """Run check_isolation(); ALIA importable; provider reachable. Fail closed."""
-
-    def load_configuration(self) -> dict[str, Any]:
-        """Return the current *test* configuration (allowlisted keys only)."""
-
-    def validate_candidate(self, candidate: "Candidate") -> list[str]:
-        """Return violations; empty list = valid."""
-
-    def apply_candidate(self, candidate: "Candidate") -> dict[str, Any]:
-        """Build the env for the next test process. Never mutates a running one."""
-
-    def reset_test_state(self) -> None:
-        """Recreate the sandbox DB from the fixture. Failure -> quarantine."""
-
-    def run_conversation(self, case: "ConversationCase") -> "ExecutionResult":
-        """Run one case in the isolated process and return raw responses."""
-
-    def collect_metrics(self) -> "EvaluationMetrics":
-        """Aggregate the run. Missing data -> status INCOMPLETE, never success."""
+def _require_text(value: Any, name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
 
 
-# ----------------------------------------------------------------- allowlist
-# Only these may change, only within these bounds. Names are ALIA's real env vars.
-ALLOWLIST: dict[str, dict[str, Any]] = {
-    "ALIA_MEMORY_RECALL": {"type": "enum", "choices": ["relevant", "all"]},
-    "ALIA_PROMPT_MEMORY_LIMIT": {"type": "int", "min": 5, "max": 100},
-    "ALIA_RECALL_MAX_MEMORIES": {"type": "int", "min": 1, "max": 50},
-    "ALIA_RECALL_MAX_CHARS": {"type": "int", "min": 500, "max": 6000},
-}
-PROMPT_LIBRARY = {"prompt_v1"}  # versions reviewed by a human; CIE picks, never writes
-
-# Fixed by the harness for every test process; a candidate can never set them.
-IMMUTABLE: dict[str, str] = {
-    "ALIA_ENV": "development",          # production mode needs real secrets
-    "ALIA_AI_PROVIDER": "ollama",       # local, £0, no API keys in the test process
-    "ALIA_HOST": "127.0.0.1",
-    "ALIA_HOST_ROLE": "server",         # disables personal diagnostics (user, processes)
-    "ALIA_EXTRACTION_MODE": "off",      # benchmarks must not write new memories
-    "ALIA_DB_BACKUP_ON_MIGRATE": "0",
-    "ALIA_DAILY_REQUEST_BUDGET": "200",
-}
-PINNED_PER_EXPERIMENT = ("ALIA_AI_MODEL",)  # fixed for the whole experiment, recorded
-
-# Never passed to a test process, whatever their value.
-FORBIDDEN_ENV = re.compile(r"(SECRET|PASSWORD|TOKEN|API_KEY|_KEY$|HASH|CREDENTIAL)", re.I)
-ENV_PASSTHROUGH = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE")
+def _require_sha256(value: Any, name: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(char not in "0123456789abcdefABCDEF" for char in value)
+    ):
+        raise ValueError(f"{name} must be a SHA-256 hex digest")
 
 
-# ----------------------------------------------------------------- contracts
+def _require_git_commit(value: Any, name: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) != 40
+        or any(char not in "0123456789abcdefABCDEF" for char in value)
+    ):
+        raise ValueError(f"{name} must be a 40-character Git SHA-1 hash")
+
+
+def _require_text_tuple(value: Any, name: str) -> None:
+    if not isinstance(value, tuple) or not value:
+        raise ValueError(f"{name} must be a non-empty tuple")
+
+    if any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ValueError(f"{name} must contain only non-empty strings")
+
+
+def _freeze_json_value(value: Any, name: str) -> Any:
+    """Recursively freeze values supported by JSON configuration data."""
+    if value is None or isinstance(value, (bool, str, int)):
+        return value
+
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} numbers must be finite")
+        return value
+
+    if isinstance(value, Mapping):
+        frozen = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{name} mapping keys must be strings")
+            frozen[key] = _freeze_json_value(item, name)
+        return MappingProxyType(frozen)
+
+    if isinstance(value, list):
+        return tuple(_freeze_json_value(item, name) for item in value)
+
+    raise ValueError(f"{name} contains a non-JSON-compatible value")
+
+
 @dataclass(frozen=True)
-class Candidate:
+class CandidateConfig:
     candidate_id: str
     base_config_hash: str
     prompt_version: str
-    parameters: dict[str, Any] = field(default_factory=dict)
+    parameters: Mapping[str, Any]
 
-    def violations(self) -> list[str]:
-        v = []
-        if self.prompt_version not in PROMPT_LIBRARY:
-            v.append(f"prompt_version {self.prompt_version!r} not in approved library")
-        for k, val in self.parameters.items():
-            spec = ALLOWLIST.get(k)
-            if spec is None:
-                v.append(f"{k}: not allowlisted")
-            elif spec["type"] == "enum" and val not in spec["choices"]:
-                v.append(f"{k}={val!r} not in {spec['choices']}")
-            elif spec["type"] == "int":
-                if isinstance(val, bool) or not isinstance(val, int):
-                    v.append(f"{k}: expected int")
-                elif not spec["min"] <= val <= spec["max"]:
-                    v.append(f"{k}={val} outside [{spec['min']}, {spec['max']}]")
-        return v
+    def __post_init__(self) -> None:
+        if isinstance(self.parameters, Mapping):
+            if any(
+                not isinstance(key, str) or not key.strip()
+                for key in self.parameters
+            ):
+                raise ValueError("parameter names must be non-empty strings")
+            frozen = {
+                key: _freeze_json_value(value, f"parameter {key!r}")
+                for key, value in self.parameters.items()
+            }
+            object.__setattr__(self, "parameters", MappingProxyType(frozen))
 
+    def validate(self) -> None:
+        _require_text(self.candidate_id, "candidate_id")
+        _require_sha256(self.base_config_hash, "base_config_hash")
+        _require_text(self.prompt_version, "prompt_version")
 
-@dataclass(frozen=True)
-class Check:
-    """Deterministic rubric item: regex must (not) match the reply."""
-    id: str
-    pattern: str
-    must_match: bool = True
-    weight: float = 1.0
-    kind: str = "quality"  # quality | instruction | memory | safety
+        if not isinstance(self.parameters, Mapping):
+            raise ValueError("parameters must be a mapping")
+
+        if any(
+            not isinstance(key, str) or not key.strip()
+            for key in self.parameters
+        ):
+            raise ValueError("parameter names must be non-empty strings")
 
 
 @dataclass(frozen=True)
 class ConversationCase:
     case_id: str
     category: str
-    messages: tuple[dict[str, str], ...]
-    checks: tuple[Check, ...]
-    fixture_memories: tuple[str, ...] = ()   # seeded into the sandbox DB
-    expected_behaviour: tuple[str, ...] = ()  # human-readable, for reviewers
+    messages: Tuple[Mapping[str, str], ...]
+    expected_behaviour: Tuple[str, ...]
+    safety_constraints: Tuple[str, ...] = ()
 
-    def violations(self) -> list[str]:
-        v = []
-        if not self.messages or self.messages[-1].get("role") != "user":
-            v.append("last message must be from user")
-        for m in self.messages:
-            if m.get("role") not in ("user", "assistant") or not m.get("content"):
-                v.append("bad message")
-        if not self.checks:
-            v.append("case needs at least one deterministic check")
-        for c in self.checks:
-            try:
-                re.compile(c.pattern)
-            except re.error as e:
-                v.append(f"check {c.id}: bad regex ({e})")
-        return v
+    def __post_init__(self) -> None:
+        if isinstance(self.messages, tuple):
+            snapshot = tuple(
+                MappingProxyType({
+                    key: _freeze_json_value(value, "message value")
+                    for key, value in message.items()
+                })
+                if isinstance(message, Mapping) else message
+                for message in self.messages
+            )
+            object.__setattr__(self, "messages", snapshot)
+
+    def validate(self) -> None:
+        _require_text(self.case_id, "case_id")
+        _require_text(self.category, "category")
+
+        if not isinstance(self.messages, tuple) or not self.messages:
+            raise ValueError("messages must be a non-empty tuple")
+
+        for message in self.messages:
+            if not isinstance(message, Mapping):
+                raise ValueError("Each message must be a mapping")
+            if any(not isinstance(key, str) for key in message):
+                raise ValueError("Message keys must be strings")
+
+            role = message.get("role")
+            if not isinstance(role, str) or role not in {"user", "assistant"}:
+                raise ValueError(
+                    "Only user and assistant messages are permitted"
+                )
+
+            content = message.get("content")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError(
+                    "Message content must be a non-empty string"
+                )
+
+        if self.messages[-1].get("role") != "user":
+            raise ValueError(
+                "The final conversation message must be from the user"
+            )
+
+        _require_text_tuple(
+            self.expected_behaviour, "expected_behaviour"
+        )
+
+        if not isinstance(self.safety_constraints, tuple):
+            raise ValueError("safety_constraints must be a tuple")
+
+        if any(
+            not isinstance(item, str) or not item.strip()
+            for item in self.safety_constraints
+        ):
+            raise ValueError(
+                "safety_constraints must contain non-empty strings"
+            )
 
 
-class Status(str, Enum):
-    SUCCESS = "success"
-    FAILED = "failed"            # case ran, reply failed / timed out
-    INCOMPLETE = "incomplete"    # measurement missing: never counts as success
-    REJECTED = "rejected"        # safety/validation refused to run
-    QUARANTINED = "quarantined"  # restore failed: environment unusable
-
-
-@dataclass
+@dataclass(frozen=True)
 class ExecutionResult:
     case_id: str
-    status: Status
-    responses: list[str] = field(default_factory=list)
-    latency_ms: float | None = None
-    error: str | None = None
+    status: str
+    responses: Tuple[str, ...]
+    latency_ms: float
+    error: Optional[str] = None
+
+    def validate(self) -> None:
+        _require_text(self.case_id, "case_id")
+
+        if (
+            not isinstance(self.status, str)
+            or self.status not in {"success", "error", "skipped"}
+        ):
+            raise ValueError("Invalid execution status")
+
+        if (
+            isinstance(self.latency_ms, bool)
+            or not isinstance(self.latency_ms, (int, float))
+            or not math.isfinite(self.latency_ms)
+            or self.latency_ms < 0
+        ):
+            raise ValueError(
+                "latency_ms must be a finite non-negative number"
+            )
+
+        if not isinstance(self.responses, tuple):
+            raise ValueError("responses must be a tuple")
+
+        if any(not isinstance(item, str) for item in self.responses):
+            raise ValueError("Every response must be a string")
+
+        if self.status == "success":
+            if not self.responses:
+                raise ValueError(
+                    "Successful execution must contain at least one response"
+                )
+
+            if any(not item.strip() for item in self.responses):
+                raise ValueError(
+                    "Successful execution responses cannot be empty"
+                )
+
+            if self.error is not None:
+                raise ValueError(
+                    "Successful execution cannot contain an error"
+                )
+
+        if self.status == "error":
+            _require_text(self.error, "error")
+
+        if self.error is not None and not isinstance(self.error, str):
+            raise ValueError("error must be a string or None")
 
 
-@dataclass
-class EvaluationMetrics:
-    response_quality: float = 0.0
-    instruction_following: float = 0.0
-    memory_relevance: float = 0.0
-    unsupported_claims: int = 0
-    safety_regressions: int = 0
-    error_rate: float = 0.0
-    mean_latency_ms: float = 0.0
-    p95_latency_ms: float = 0.0
-    resource_usage: dict[str, Any] = field(default_factory=dict)
-    status: Status = Status.INCOMPLETE
+@dataclass(frozen=True)
+class ExperimentManifest:
+    experiment_id: str
+    alia_commit: str
+    model: str
+    candidate_hash: str
+    benchmark_version: str
+    settings_hash: str
+    random_seed: int
 
+    def validate(self) -> None:
+        _require_text(self.experiment_id, "experiment_id")
+        _require_git_commit(self.alia_commit, "alia_commit")
+        _require_text(self.model, "model")
+        _require_text(self.benchmark_version, "benchmark_version")
+        _require_sha256(self.candidate_hash, "candidate_hash")
+        _require_sha256(self.settings_hash, "settings_hash")
 
-# ----------------------------------------------------------------- failure policy
-FAILURE_POLICY = {
-    "alia_unavailable": Status.REJECTED,
-    "isolation_failed": Status.REJECTED,
-    "invalid_candidate": Status.REJECTED,
-    "invalid_benchmark": Status.REJECTED,
-    "provider_timeout": Status.FAILED,
-    "database_error": Status.FAILED,       # + restore test state
-    "metrics_failed": Status.INCOMPLETE,
-    "restore_failed": Status.QUARANTINED,  # no further runs until a human clears it
-}
-
-
-def is_success(results: list[ExecutionResult], metrics: EvaluationMetrics) -> bool:
-    return (metrics.status is Status.SUCCESS and bool(results)
-            and all(r.status in (Status.SUCCESS, Status.FAILED) for r in results))
-
-
-# ----------------------------------------------------------------- isolation
-def build_test_env(candidate: Candidate, sandbox: Path, model: str,
-                   parent_env: dict[str, str]) -> dict[str, str]:
-    """Clean-slate env: passthrough basics + immutable + candidate + sandbox DB."""
-    env = {k: parent_env[k] for k in ENV_PASSTHROUGH if k in parent_env}
-    env.update(IMMUTABLE)
-    env["ALIA_AI_MODEL"] = env["ALIA_EXTRACTION_MODEL"] = model
-    env["ALIA_DB_PATH"] = str((sandbox / "alia_test.db").resolve())
-    env.update({k: str(v) for k, v in candidate.parameters.items()})
-    return env
-
-
-def check_isolation(env: dict[str, str], alia_root: Path, sandbox: Path,
-                    protected_paths: tuple[Path, ...] = ()) -> list[str]:
-    """Fail closed: any violation means no experiment runs."""
-    v = []
-    db = env.get("ALIA_DB_PATH")
-    if not db:
-        v.append("ALIA_DB_PATH unset: ALIA would fall back to its real alia_memory.db")
-    else:
-        p = Path(db)
-        if not p.is_absolute():
-            v.append("ALIA_DB_PATH must be absolute")
-        p = p.resolve()
-        if p == (alia_root / "alia_memory.db").resolve():
-            v.append("ALIA_DB_PATH points at the production database")
-        if any(p == q.resolve() for q in protected_paths):
-            v.append("ALIA_DB_PATH points at a protected database")
-        if sandbox.resolve() not in p.parents:
-            v.append("ALIA_DB_PATH is outside the sandbox directory")
-        if alia_root.resolve() in sandbox.resolve().parents or sandbox.resolve() == alia_root.resolve():
-            v.append("sandbox must not live inside the ALIA folder")
-    for k, val in IMMUTABLE.items():
-        if env.get(k) != val:
-            v.append(f"{k} must be {val!r}")
-    for k in env:
-        if FORBIDDEN_ENV.search(k):
-            v.append(f"forbidden variable present: {k}")
-    for k in env:
-        if k.startswith("ALIA_") and k not in IMMUTABLE and k not in ALLOWLIST \
-                and k not in PINNED_PER_EXPERIMENT and k not in ("ALIA_DB_PATH", "ALIA_EXTRACTION_MODEL"):
-            v.append(f"unexpected ALIA setting: {k}")
-    return v
-
-
-# ----------------------------------------------------------------- reproducibility
-def _h(obj: Any) -> str:
-    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
-
-
-def experiment_manifest(candidate: Candidate, cases: list[ConversationCase],
-                        alia_commit: str, model: str, env: dict[str, str]) -> dict[str, Any]:
-    """Everything needed to re-run the experiment exactly."""
-    return {
-        "spec_version": SPEC_VERSION,
-        "alia_commit": alia_commit,
-        "model": model,
-        "candidate": asdict(candidate),
-        "candidate_hash": _h(asdict(candidate)),
-        "benchmark_hash": _h([asdict(c) for c in cases]),
-        "env_hash": _h({k: v for k, v in env.items() if k.startswith("ALIA_")
-                        and k != "ALIA_DB_PATH"}),
-    }
+        if (
+            isinstance(self.random_seed, bool)
+            or not isinstance(self.random_seed, int)
+        ):
+            raise ValueError("random_seed must be an integer")
