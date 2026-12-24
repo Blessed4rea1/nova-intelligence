@@ -5,9 +5,13 @@ policy is derived from the agent's declared SCHEMA/IMMUTABLE and pinned by
 hash: if the policy changes, CIE refuses to run until a human accepts it.
 """
 import json
+import os
+import sqlite3
 import time
 from dataclasses import dataclass, field
 
+from .integrity import (GENESIS, AnchorInvalid, AnchorMissing, append_event, assess, create_anchor,
+                        is_new, read_anchor, replace_anchor, stage_anchor, staged_path)
 from .store import canon, sha
 
 FORBIDDEN_KEYS = {"exec", "eval", "shell", "code", "api_key", "secrets", "sudo",
@@ -30,31 +34,78 @@ def policy_for(agent_cls):
 
 
 class Guardian:
-    def __init__(self, store, policy):
+    def __init__(self, store, policy, anchor_path=None):
         self.s = store
         self.policy = policy
         self.policy_hash = sha(canon(policy))
+        # The anchor file records the audit chain head outside SQLite, so
+        # rewriting the whole chain inside the database is detected. It is only
+        # ever created by create_initial_anchor() or an explicit migration.
+        self.anchor_path = anchor_path
+
+    # ---- audit anchor -----------------------------------------------------
+    def _head(self):
+        rows = self.s.q("SELECT COUNT(*) n FROM audit")
+        last = self.s.q("SELECT hash FROM audit ORDER BY id DESC LIMIT 1")
+        return {"count": rows[0]["n"], "hash": last[0]["hash"] if last else GENESIS}
+
+    def create_initial_anchor(self):
+        """First anchor for a database that has never held data."""
+        with self.s.transaction():  # no writer can slip in before the anchor exists
+            if not is_new(self.s):
+                raise AnchorMissing("refusing to create an initial anchor for a database "
+                                    "with history")
+            create_anchor(self.anchor_path, self._head())
+
+    def anchor_matches(self):
+        return self.anchor_path is None or read_anchor(self.anchor_path)[1] == self._head()
+
+    def require_anchor(self):
+        """Stop before any state change if the anchor no longer matches, or if an
+        earlier write left staged evidence that nobody has resolved."""
+        if not self.anchor_matches() or (
+                self.anchor_path and os.path.lexists(staged_path(self.anchor_path))):
+            self.assess().require()
+            raise AnchorInvalid("audit anchor did not match; another process may be writing")
+
+    def assess(self):
+        return assess(self.s, self.anchor_path)
 
     # ---- audit log (hash chain) -------------------------------------------
-    def audit(self, actor, action, payload):
-        last = self.s.q("SELECT hash FROM audit ORDER BY id DESC LIMIT 1")
-        prev = last[0]["hash"] if last else "genesis"
-        at = time.time()
-        body = canon(payload)
-        h = sha(prev + actor + action + body + repr(at))
-        self.s.x("INSERT INTO audit(actor,action,payload,prev_hash,hash,at) VALUES(?,?,?,?,?,?)",
-                 (actor, action, body, prev, h, at))
+    def audit(self, actor, action, payload, mutate=None):
+        """Append one audit record and advance the anchor.
+
+        mutate, if given, makes the change being audited. It runs after the
+        integrity checks and in the same SQLite transaction, so the change and
+        its record are saved together or not at all. It must use the store's db
+        directly, must not commit, and may return extra payload fields.
+
+        The anchor is a separate file and is not part of that transaction. Order:
+        stage the next anchor, commit, then publish. A stop before the commit
+        leaves only a staged file; a stop after it leaves the anchor one record
+        behind. The anchor is never ahead.
+        """
+        tmp = None
+        with self.s.transaction():
+            self.require_anchor()  # never extend, and so re-anchor, an unverified chain
+            if mutate:
+                payload = {**payload, **(mutate() or {})}
+            h = append_event(self.s.db, self._head()["hash"], actor, action, payload)
+            if self.anchor_path:
+                # Exclusive: fails, and rolls back, rather than overwrite a staged file.
+                tmp = stage_anchor(self.anchor_path, self._head())
+        if tmp:
+            try:
+                replace_anchor(tmp, self.anchor_path)
+            except OSError as e:
+                # The staged file is left in place: explicit recovery depends on it.
+                raise AnchorInvalid(
+                    f"audit record {h} was saved but the external anchor could not be advanced "
+                    f"({e}). CIE will refuse to run until an operator uses 'recover-anchor'") from e
         return h
 
     def verify_audit(self):
-        prev = "genesis"
-        for r in self.s.q("SELECT * FROM audit ORDER BY id"):
-            if r["prev_hash"] != prev:
-                return False
-            if sha(prev + r["actor"] + r["action"] + r["payload"] + repr(r["at"])) != r["hash"]:
-                return False
-            prev = r["hash"]
-        return True
+        return self.assess().ok
 
     # ---- policy pin -------------------------------------------------------
     def check_policy_pin(self, accept_change=False):
@@ -103,11 +154,31 @@ class Guardian:
 
     # ---- deployment authorisation -----------------------------------------
     def authorize(self, config_id, base, cand, evidence):
-        g = self.check_config(base, cand) if base is not None else GuardResult(True)
+        if base is None or cand is None:
+            self.audit("guardian", "authorize_denied",
+                       {"config": config_id, "reasons": ["no base config to check against"]})
+            return None
+        g = self.check_config(base, cand)
         if not g.ok:
             self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": g.reasons})
             return None
-        token = sha(config_id + canon(evidence) + repr(time.time()))
+        return self._issue(config_id, evidence)
+
+    def authorize_bootstrap(self, config_id, cand, default):
+        """Authorise the very first deployment only, and only of the default."""
+        reasons = []
+        if self.s.q("SELECT 1 FROM audit WHERE action='promote' LIMIT 1"):
+            reasons.append("bootstrap refused: a config was already promoted")
+        if cand != default:
+            reasons.append("bootstrap config must equal the declared DEFAULT")
+        reasons += self.check_config(default, cand).reasons
+        if reasons:
+            self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": reasons})
+            return None
+        return self._issue(config_id, {"bootstrap": True})
+
+    def _issue(self, config_id, evidence):
+        token = sha(config_id + canon(evidence) + repr(time.time()) + os.urandom(16).hex())
         self.audit("guardian", "authorize_deploy", {"config": config_id, "token": token,
                                                     "evidence": evidence})
         return token
@@ -116,9 +187,19 @@ class Guardian:
         rows = self.s.q("SELECT payload FROM audit WHERE action='authorize_deploy'")
         valid = any(p["config"] == config_id and p["token"] == token
                     for p in (json.loads(r["payload"]) for r in rows))
-        used = self.s.q("SELECT 1 FROM audit WHERE action='token_used' AND payload=?",
-                        (canon({"token": token}),))
-        if not valid or used:
+        # Tokens used before the used_tokens table existed are only in the audit log.
+        legacy_used = self.s.q("SELECT 1 FROM audit WHERE action='token_used' AND payload=?",
+                               (canon({"token": token}),))
+        if not valid or legacy_used:
             return False
-        self.audit("guardian", "token_used", {"token": token})
+
+        def spend():
+            self.s.db.execute("INSERT INTO used_tokens(token, at) VALUES(?, ?)",
+                              (token, time.time()))
+
+        try:
+            # PRIMARY KEY makes use-once atomic even under concurrent promotes.
+            self.audit("guardian", "token_used", {"token": token}, spend)
+        except sqlite3.IntegrityError:
+            return False
         return True

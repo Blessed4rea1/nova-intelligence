@@ -1,7 +1,12 @@
 """Persistent SQLite store shared by every CIE component."""
+import contextlib
 import hashlib
 import json
+import os
+import re
 import sqlite3
+from pathlib import Path
+from urllib.parse import quote
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS configs(
@@ -24,7 +29,10 @@ CREATE TABLE IF NOT EXISTS experiments(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, payload TEXT,
   prev_hash TEXT, hash TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS used_tokens(
+  token TEXT PRIMARY KEY, at REAL);
 """
+TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
 
 
 def canon(obj):
@@ -40,19 +48,69 @@ class Store:
         self.path = path
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA synchronous=EXTRA")
         self.db.executescript(SCHEMA)
 
     def x(self, sql, args=()):
-        cur = self.db.execute(sql, args)
-        self.db.commit()
-        return cur
+        with self.db:  # commits, or rolls back if the statement fails
+            return self.db.execute(sql, args)
 
     def many(self, sql, rows):
-        self.db.executemany(sql, rows)
-        self.db.commit()
+        with self.db:
+            self.db.executemany(sql, rows)
 
     def q(self, sql, args=()):
         return [dict(r) for r in self.db.execute(sql, args).fetchall()]
 
+    @contextlib.contextmanager
+    def transaction(self):
+        """Write transaction whose commit survives a power cut. Rolls back on any error.
+
+        By default SQLite commits by deleting its rollback journal. If a power cut
+        loses that deletion, the journal reappears and undoes the commit, which
+        could leave a published anchor ahead of the database. TRUNCATE empties
+        and flushes the journal instead. It is used only for the transaction,
+        because on Windows it keeps the journal open, and that stops connections
+        with default settings from committing. Neither setting is stored in the
+        database, and an empty journal left behind is harmless.
+        """
+        durable = self.db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        if durable:
+            self.db.execute("PRAGMA journal_mode=TRUNCATE")
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        finally:
+            if durable:
+                # The outcome is already decided, so failing to tidy up must not change it.
+                with contextlib.suppress(sqlite3.OperationalError):
+                    self.db.execute("PRAGMA journal_mode=DELETE")
+
     def close(self):
         self.db.close()
+
+
+class ExistingStore(Store):
+    """Opens a database that must already exist. Never creates a file or schema."""
+    MODE = "rw"
+
+    def __init__(self, path):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"CIE database does not exist: {path}")
+        self.path = path
+        p = Path(path).resolve().as_posix()
+        uri = "file://" + ("" if p.startswith("/") else "/") + quote(p) + "?mode=" + self.MODE
+        self.db = sqlite3.connect(uri, uri=True)
+        self.db.row_factory = sqlite3.Row
+        if self.MODE == "rw":
+            self.db.execute("PRAGMA synchronous=EXTRA")
+
+
+class ReadOnlyStore(ExistingStore):
+    """For inspection: SQLite itself rejects every write on this connection."""
+    MODE = "ro"

@@ -27,18 +27,112 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - `Registry.promote` raises unless it gets a Guardian token for that exact config. Tokens work once, so a replay is refused.
 - Candidates can't add keys, remove keys, touch `permissions`/`model`, use forbidden keys (`shell`, `exec`, `tools`, `api_key`…), or go out of bounds.
 - A changed Guardian policy stops CIE until a human runs it with `--accept-policy-change`.
-- The audit log is a SHA-256 hash chain, so `verify` detects any edit.
+- The audit log is a SHA-256 hash chain, so `verify` detects edits that do not rebuild the chain. The external anchor below covers edits that do.
 - CIE never edits code. It only tunes declared parameters.
+- `Guardian.authorize` refuses requests without a base config to check against. The first deployment goes through `authorize_bootstrap`, which only accepts the declared `DEFAULT`, and only before anything has been promoted.
+- The audit chain head is anchored outside SQLite (`<db>.audit-head`), so rewriting the entire chain inside the database still fails `verify`. CIE will not run, and will not write, unless the anchor matches. See [Audit integrity](#audit-integrity-and-anchor-migration).
+- `status`, `report` and `verify` open SQLite read-only. They never create a file, schema, policy pin, production record or anchor.
+- Every config change is saved in the same transaction as its audit record. Only `promote` (with a token), `rollback` and canary confirmation can change production state.
+- A deploy token is used once, enforced atomically by a `PRIMARY KEY`, so two promotions running at once can't share a token.
+
+## Orchestration security boundary
+- **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
+- **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
+- **Provider permissions can't be downgraded.** Declarations are unioned across the class hierarchy, and any provider with a non-loopback `base_url` needs `llm:cloud`. The router no longer exposes raw provider objects.
+- **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. Untrusted code belongs in the sandbox, as a separate process.
+
+```python
+from nova_intelligence import NovaRuntime
+from nova_intelligence.orchestration import ContextAuthority, Task
+from nova_intelligence.providers import OllamaProvider, ProviderRouter
+
+authority = ContextAuthority.from_policy_file("policy.json")   # keep outside NOVA's writable paths
+runtime = NovaRuntime(ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b")}), authority=authority)
+ctx = authority.issue("anfal")            # after you have authenticated the caller
+runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
+```
 
 ## Usage
 ```bash
 python -m nova_intelligence.cie cycle -n 6     # run improvement cycles
-python -m nova_intelligence.cie report         # baseline vs current, held-out
-python -m nova_intelligence.cie status
+python -m nova_intelligence.cie report         # read-only: baseline vs current, held-out
+python -m nova_intelligence.cie status         # read-only
 python -m nova_intelligence.cie rollback --reason "manual"
-python -m nova_intelligence.cie verify         # audit chain integrity
-python -m unittest discover -s tests           # 15 tests
+python -m nova_intelligence.cie verify         # read-only: audit chain and external anchor
+python -m unittest discover -s tests           # full suite
 ```
+
+`--db PATH` goes before the command. `--accept-policy-change` applies only to `cycle` and `rollback`.
+
+## Audit integrity and anchor migration
+
+**Two separate checks.** The *internal hash chain* links each audit record to the one before it. It catches a careless edit, but anyone who can write to the database can rewrite every record and hash consistently. The *external anchor* (`<db>.audit-head`) stores the record count and head hash outside SQLite, so such a rewrite no longer matches. The anchor only helps if an attacker can't write to it as well. Keep a copy of it somewhere separate.
+
+**Why automatic creation was unsafe.** CIE used to create a missing anchor from whatever the database contained. Someone could rewrite history, delete the anchor, and have the next command, even `status`, approve the rewritten chain. Writes also replaced a mismatched anchor without checking it.
+
+| State when `CIE` opens the database | Result |
+|---|---|
+| New: absent, or no sign of ever holding data | Initial anchor is created, then the baseline is bootstrapped |
+| Has history, anchor missing | Refused (`AnchorMissing`). Nothing is written |
+| Anchor malformed or mismatched | Refused (`AnchorInvalid`). Nothing is repaired |
+| Staged `*.audit-head.tmp` left behind | Refused (`StagedEvidence`). It is never overwritten or deleted |
+| Internal chain broken | Refused (`AuditChainInvalid`) |
+| Chain and anchor both valid | Opens normally |
+
+A missing anchor on a database with history may be the only sign of tampering, so silently repairing it would destroy that evidence.
+
+**Limit of "new".** CIE decides this from the tables and from SQLite's `sqlite_sequence`, which normally remembers deleted rows. That is a heuristic, not cryptographic proof of where a database came from. Someone who removes the rows, clears `sqlite_sequence` and deletes the anchor, or swaps in an empty file, leaves a database that looks new. Any remaining sign of use, or a surviving anchor, still makes CIE refuse. Only a separate copy of the anchor or database can reveal a complete wipe.
+
+**Inspect safely.** These work even when CIE refuses to run:
+
+```bash
+python -m nova_intelligence.cie --db PATH verify    # exit 0 valid, 1 integrity failure, 2 could not check
+python -m nova_intelligence.cie --db PATH status    # includes an "integrity" section
+```
+
+**Migrate a database whose anchor is missing.** First stop anything using the database, back it up, run `verify`, and compare its record count and head with any older copy you trust. Then:
+
+```bash
+python -m nova_intelligence.cie --db PATH migrate-anchor \
+  --operator "Your Name" --reason "why the anchor is missing" \
+  --acknowledge-unauthenticated-history
+```
+
+- `--db`, `--operator` and `--reason` are required. Without the acknowledgement it changes nothing and exits 2.
+- It refuses if the internal chain is invalid, if the database has no history, or if any anchor file exists, valid or not.
+- It appends an `anchor_baseline` audit record (operator, reason, previous head, and that history is unauthenticated), rechecks the chain, and only then creates the anchor. Existing records are not changed.
+- If it is interrupted, CIE keeps refusing to run. Run the same command again: it repeats every check and finishes the event already recorded, without adding a second one. The audit log keeps the first operator and reason.
+
+**What a migration proves.** It shows that the internal chain was consistent at that moment, and it protects the state from that point onward. It cannot prove retrospectively that historical records were never modified. The operator name is recorded as typed and is not authenticated.
+
+**Recover an interrupted write.** CIE stages the next anchor in `<db>.audit-head.tmp`, saves the audit record, then replaces the anchor. If the last step fails, the database is one record ahead, `verify` reports a mismatch and CIE refuses to run. This is a separate operation from migration. Stop anything using the database, back up the database and every `*.audit-head*` file beside it, then:
+
+```bash
+python -m nova_intelligence.cie --db PATH recover-anchor \
+  --operator "Your Name" --reason "what interrupted the write" \
+  --acknowledge-interrupted-write
+```
+
+- It only accepts this exact case: valid chain, existing anchor matching an earlier point in it, exactly one record after that point, and a staged `.tmp` anchor matching that record. A record added directly to the database has no matching `.tmp`, so it is refused.
+- It copies the old anchor to `<db>.before-recovery-COUNT-HASH.audit-head`, appends an `anchor_recovery` audit record, and only then advances the anchor.
+- If recovery itself is interrupted, run it again. It finishes the recovery already recorded, without adding a second record. Once finished, running it again changes nothing and reports `already_complete`.
+- If the anchor is *ahead* of the database, records have been lost. No command accepts that: restore both from a backup.
+- **Don't delete the `.tmp` file after a failure.** It is the evidence recovery needs. Without it, restore the database and anchor together from a backup. Recovery keeps a copy as `<db>.staged-evidence-HASH.audit-head`.
+- It proves the extra record matches what was staged beside the anchor. It can't prove this against someone who can write to the anchor's folder. It also doesn't finish or undo the CIE operation that was interrupted, so check `status` afterwards.
+
+**Resolve an abandoned staged anchor.** If a write stops *before* its database commit, the chain and anchor still agree but the `.tmp` file remains. CIE refuses to run rather than overwrite it, and `verify` reports `STAGED ANCHOR UNRESOLVED`. Investigate and back up as above, then:
+
+```bash
+python -m nova_intelligence.cie --db PATH resolve-staged-anchor \
+  --operator "Your Name" --reason "what you found" \
+  --acknowledge-staged-evidence
+```
+
+This keeps a byte-for-byte copy as `<db>.staged-evidence-HASH.audit-head`, then appends a `staged_anchor_resolved` audit record with the file's SHA-256. It refuses if the anchor doesn't match, which is a case for `recover-anchor`. If it stops part-way CIE stays closed, and running it again finishes it. Migration never removes a staged file, so one that was present beforehand still needs resolving afterwards.
+
+The states, ordering and limits behind these commands are in [docs/CIE_ANCHOR_PROTOCOL.md](docs/CIE_ANCHOR_PROTOCOL.md).
+
+Run one writing CIE process at a time. Opening CIE during another process's write can also be refused, because its staged file is briefly visible.
 
 ## Demonstrated result (held-out benchmark, n=1000)
 | | Baseline v1 | After CIE |

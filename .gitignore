@@ -1,3 +1,7 @@
 __pycache__/
 *.db
 *.pyc
+.sandbox/
+*.audit-head
+*.audit-head.tmp
+*-backup-*

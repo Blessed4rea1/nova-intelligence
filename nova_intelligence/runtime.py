@@ -1,0 +1,88 @@
+"""Explicit application composition for NOVA INTELLIGENCE."""
+
+from typing import Optional, Tuple
+
+from nova_intelligence.alia import ALIAHTTPClient
+from nova_intelligence.orchestration import (
+    ALIAAgent,
+    AgentRegistry,
+    ContextAuthority,
+    ExecutionContext,
+    ExecutionResult,
+    LLMAgent,
+    Orchestrator,
+    Task,
+)
+from nova_intelligence.providers import ProviderRouter
+
+
+class NovaRuntime:
+    """Compose NOVA agents without taking ownership of their dependencies.
+
+    The caller creates and configures providers and clients. An ALIA client,
+    when supplied, must be authenticated before ALIA chat tasks are executed.
+
+    Every task must carry a context issued by ``authority``. Permissions
+    come from the authority's policy, never from the caller. Without an
+    authority the runtime uses an empty policy and denies everything.
+
+    The agent registry is sealed once composition finishes. This runtime
+    does not start processes, authenticate clients, close dependencies,
+    or execute CIE improvement cycles.
+    """
+
+    def __init__(
+        self,
+        provider_router: ProviderRouter,
+        alia_client: Optional[ALIAHTTPClient] = None,
+        authority: Optional[ContextAuthority] = None,
+    ) -> None:
+        if not isinstance(provider_router, ProviderRouter):
+            raise TypeError("provider_router must be a ProviderRouter")
+
+        if alia_client is not None and not isinstance(
+            alia_client, ALIAHTTPClient
+        ):
+            raise TypeError("alia_client must be an ALIAHTTPClient or None")
+
+        if authority is None:
+            authority = ContextAuthority({})
+        elif not isinstance(authority, ContextAuthority):
+            raise TypeError("authority must be a ContextAuthority or None")
+
+        registry = AgentRegistry()
+        registry.register(LLMAgent(provider_router))
+
+        if alia_client is not None:
+            registry.register(ALIAAgent(alia_client))
+
+        registry.seal()
+        self._registry = registry
+        self._orchestrator = Orchestrator(registry, authority)
+
+    @property
+    def registry(self) -> AgentRegistry:
+        """Return the sealed agent registry."""
+        return self._registry
+
+    @property
+    def orchestrator(self) -> Orchestrator:
+        """Return the task orchestrator."""
+        return self._orchestrator
+
+    @property
+    def agent_names(self) -> Tuple[str, ...]:
+        """Return the names of registered specialist agents."""
+        return self._registry.names
+
+    def execute(
+        self,
+        task: Task,
+        context: ExecutionContext,
+    ) -> ExecutionResult:
+        """Dispatch a task using a context issued by trusted application code.
+
+        The runtime does not treat the context principal as authenticated
+        merely because an ExecutionContext instance was supplied.
+        """
+        return self._orchestrator.execute(task, context)

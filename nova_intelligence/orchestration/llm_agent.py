@@ -1,0 +1,124 @@
+﻿"""LLM-backed specialist agent using NOVA's shared provider router."""
+
+from nova_intelligence.providers import (
+    ProviderConfigurationError,
+    ProviderError,
+    ProviderRouter,
+    validate_messages,
+)
+
+from .agent import Agent
+from .contracts import ExecutionContext, ExecutionResult, Task
+
+
+class LLMAgent(Agent):
+    """Executes validated chat tasks through an explicitly configured router."""
+
+    NAME = "llm"
+    REQUIRED_PERMISSIONS = frozenset({"llm:chat"})
+
+    def __init__(self, router):
+        if not isinstance(router, ProviderRouter):
+            raise TypeError("router must be a ProviderRouter")
+        self.router = router
+
+    def execute(self, task, context):
+        if not isinstance(task, Task):
+            raise TypeError("task must be a Task")
+        if not isinstance(context, ExecutionContext):
+            raise TypeError("context must be an ExecutionContext")
+        if task.agent != self.NAME:
+            raise ValueError("Task is assigned to another agent")
+
+        messages = task.input.get("messages")
+        provider = task.input.get("provider")
+
+        try:
+            validated_messages = validate_messages(messages)
+        except (TypeError, ValueError):
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="INVALID_TASK_INPUT",
+                error_message="The chat task input is invalid",
+            )
+
+        if provider is not None and (
+            not isinstance(provider, str) or not provider.strip()
+        ):
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="INVALID_PROVIDER_SELECTION",
+                error_message="The requested provider selection is invalid",
+            )
+
+        selected_provider = (
+            self.router.default_provider if provider is None else provider
+        )
+
+        try:
+            provider_permissions = self.router.required_permissions_for(
+                selected_provider
+            )
+        except ProviderConfigurationError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_CONFIGURATION_ERROR",
+                error_message="The requested provider is unavailable",
+            )
+
+        if not provider_permissions.issubset(context.permissions):
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_PERMISSION_DENIED",
+                error_message="The selected provider was not authorised",
+            )
+
+        try:
+            response = self.router.chat(
+                validated_messages,
+                provider=provider,
+            )
+        except ProviderConfigurationError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_CONFIGURATION_ERROR",
+                error_message="The requested provider is unavailable",
+            )
+        except ProviderError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_REQUEST_FAILED",
+                error_message="The language model request failed",
+            )
+
+        if not isinstance(response, str) or not response.strip():
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="INVALID_PROVIDER_RESPONSE",
+                error_message="The provider returned an invalid response",
+            )
+
+        return ExecutionResult(
+            task_id=task.task_id,
+            agent=self.NAME,
+            success=True,
+            output={
+                "response": response,
+                "provider": selected_provider,
+            },
+        )
+
