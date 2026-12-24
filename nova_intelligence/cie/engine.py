@@ -7,8 +7,9 @@ from .agent import KeywordNBAgent
 from .benchmark import SEEDS, evaluate, generate, golden, paired_bootstrap, summarize
 from .guardian import Guardian, policy_for
 from .improve import Critic, ExperimentRunner, Proposer, find_weaknesses
+from .integrity import anchor_path_for, preflight
 from .registry import Registry
-from .store import Store
+from .store import ReadOnlyStore, Store
 from .telemetry import Telemetry
 
 
@@ -27,12 +28,12 @@ class DeploymentGate:
             failed = [k for k, v in evidence["critic"]["checks"].items() if not v]
             reasons.append("critic rejected: " + ",".join(failed))
         if reasons:
-            self.r.set_status(cand_id, "rejected_gate")
-            self.g.audit("gate", "deploy_blocked", {"config": cand_id, "reasons": reasons})
+            self.r.set_status(cand_id, "rejected_gate", actor="gate", action="deploy_blocked",
+                              detail={"reasons": reasons})
             return False, reasons
         token = self.g.authorize(cand_id, self.r.get(base_id), self.r.get(cand_id), evidence)
         if token is None:
-            self.r.set_status(cand_id, "rejected_guardian")
+            self.r.set_status(cand_id, "rejected_guardian", actor="gate")
             return False, ["guardian refused authorisation"]
         self.r.promote(agent, cand_id, token, reason=f"gate pass vs {base_id}")
         return True, []
@@ -49,25 +50,85 @@ class DeploymentGate:
         if mp["accuracy"] - mc["accuracy"] > self.drop or mc["error_rate"] > 0.01:
             self.r.rollback(agent, f"canary regression {mp['accuracy']:.3f}->{mc['accuracy']:.3f}")
             return "rolled_back"
-        self.r.set_status(cur, "production")
-        self.g.audit("gate", "canary_pass", {"config": cur, "acc": mc["accuracy"],
-                                             "prev_acc": mp["accuracy"]})
+        self.r.confirm_canary(agent, {"acc": mc["accuracy"], "prev_acc": mp["accuracy"]})
         return "healthy"
 
 
-class CIE:
+class CIEInspector:
+    """Read-only view of an existing CIE database.
+
+    Opens SQLite in read-only mode and never creates files or schema, bootstraps,
+    pins a policy, or writes an anchor. It still works when integrity checks
+    fail, and says so in its output.
+    """
+
+    def __init__(self, db_path="nova_cie.db", agent_cls=KeywordNBAgent):
+        self._wire(ReadOnlyStore(db_path), db_path, agent_cls)
+
+    def _wire(self, store, db_path, agent_cls):
+        self.cls, self.name, self.store = agent_cls, agent_cls.NAME, store
+        self.tel = Telemetry(store)
+        self.guard = Guardian(store, policy_for(agent_cls), anchor_path=anchor_path_for(db_path))
+        self.reg = Registry(store, self.guard)
+        self.train = generate(400, SEEDS["train"])
+        self.golden = golden()
+
+    @property
+    def baseline_id(self):
+        return self.reg.history(self.name)[0]["config_id"]
+
+    def report(self, n=1000):
+        """Baseline vs current production on the fixed benchmark split, which
+        no Proposer, experiment or Critic ever sees."""
+        if self.reg.production(self.name) is None:
+            raise RuntimeError("no production config: this database was never bootstrapped")
+        cases = generate(n, SEEDS["benchmark"])
+        integrity = self.guard.assess()
+        base_id, cur_id = self.baseline_id, self.reg.production(self.name)
+        rb = evaluate(self.cls(self.reg.get(base_id), self.train), cases)
+        rc = evaluate(self.cls(self.reg.get(cur_id), self.train), cases)
+        mean, lo, hi = paired_bootstrap([r["success"] for r in rb], [r["success"] for r in rc])
+        mb, mc = summarize(rb), summarize(rc)
+        return {
+            "baseline": {"config": base_id, **{k: mb[k] for k in ("accuracy", "abstain_rate", "p95_ms")},
+                         "golden": summarize(evaluate(self.cls(self.reg.get(base_id), self.train),
+                                                      self.golden))["accuracy"]},
+            "current": {"config": cur_id, "status": self.reg.status(cur_id),
+                        **{k: mc[k] for k in ("accuracy", "abstain_rate", "p95_ms")},
+                        "golden": summarize(evaluate(self.cls(self.reg.get(cur_id), self.train),
+                                                     self.golden))["accuracy"],
+                        "body": self.reg.get(cur_id)},
+            "improvement": {"accuracy_delta": round(mean, 4), "ci95": [round(lo, 4), round(hi, 4)],
+                            "significant": lo > 0, "benchmark_n": n},
+            "production_history": [(h["config_id"], h["reason"]) for h in self.reg.history(self.name)],
+            "experiments": self.store.q("SELECT COUNT(*) n FROM experiments")[0]["n"],
+            "audit_chain_valid": integrity.ok,
+            "integrity": integrity.as_dict(),
+        }
+
+    def status(self):
+        cid = self.reg.production(self.name)
+        return {"production": cid, "status": self.reg.status(cid) if cid else None,
+                "config": self.reg.get(cid) if cid else None,
+                "live_metrics": self.tel.metrics(self.name, cid),
+                "configs": self.store.q("SELECT id,status,note FROM configs ORDER BY version"),
+                "integrity": self.guard.assess().as_dict()}
+
+
+class CIE(CIEInspector):
     def __init__(self, db_path="nova_cie.db", agent_cls=KeywordNBAgent, live_batch=300,
                  candidates_per_cycle=6, accept_policy_change=False, proposer_seed=7,
                  critic_seed=1337):
-        self.cls, self.name = agent_cls, agent_cls.NAME
-        self.store = Store(db_path)
-        self.tel = Telemetry(self.store)
-        anchor = None if db_path == ":memory:" else str(db_path) + ".audit-head"
-        self.guard = Guardian(self.store, policy_for(agent_cls), anchor_path=anchor)
-        self.guard.check_policy_pin(accept_policy_change)
-        self.reg = Registry(self.store, self.guard)
-        self.train = generate(400, SEEDS["train"])
-        self.golden = golden()
+        # Checked read-only first, so a refused database is left untouched.
+        needs_anchor = str(db_path) != ":memory:" and preflight(db_path)
+        self._wire(Store(db_path), db_path, agent_cls)
+        try:
+            if needs_anchor:
+                self.guard.create_initial_anchor()
+            self.guard.check_policy_pin(accept_policy_change)
+        except BaseException:
+            self.store.close()
+            raise
         self.runner = ExperimentRunner(self.store, self.tel, agent_cls, self.train,
                                        generate(300, SEEDS["dev"]))
         self.proposer = Proposer(agent_cls.SCHEMA, seed=proposer_seed)
@@ -78,10 +139,6 @@ class CIE:
             cid = self.reg.register(self.name, agent_cls.DEFAULT, note="baseline")
             tok = self.guard.authorize_bootstrap(cid, self.reg.get(cid), agent_cls.DEFAULT)
             self.reg.promote(self.name, cid, tok, "bootstrap baseline", status="production")
-
-    @property
-    def baseline_id(self):
-        return self.reg.history(self.name)[0]["config_id"]
 
     def cycle_no(self):
         return self.store.q("SELECT COUNT(*) n FROM audit WHERE action='cycle_end'")[0]["n"] + 1
@@ -94,6 +151,7 @@ class CIE:
         return cid, summarize(rows)
 
     def run_cycle(self):
+        self.guard.require_anchor()
         n = self.cycle_no()
         out = {"cycle": n}
         prod_id, live = self.monitor(n)
@@ -145,9 +203,7 @@ class CIE:
     def _proposal(self, pid, cid, status, reasons=None):
         self.store.x("UPDATE proposals SET status=? WHERE id=?", (status, pid))
         if status.startswith("rejected"):
-            self.reg.set_status(cid, status)
-        if reasons:
-            self.guard.audit("cie", status, {"config": cid, "reasons": reasons})
+            self.reg.set_status(cid, status, detail={"reasons": reasons} if reasons else None)
 
     def _end(self, out):
         self.guard.audit("cie", "cycle_end", out)
@@ -155,37 +211,6 @@ class CIE:
 
     def run(self, cycles):
         return [self.run_cycle() for _ in range(cycles)]
-
-    def report(self, n=1000):
-        """Baseline vs current production on the fixed benchmark split, which
-        no Proposer, experiment or Critic ever sees."""
-        cases = generate(n, SEEDS["benchmark"])
-        base_id, cur_id = self.baseline_id, self.reg.production(self.name)
-        rb = evaluate(self.cls(self.reg.get(base_id), self.train), cases)
-        rc = evaluate(self.cls(self.reg.get(cur_id), self.train), cases)
-        mean, lo, hi = paired_bootstrap([r["success"] for r in rb], [r["success"] for r in rc])
-        mb, mc = summarize(rb), summarize(rc)
-        return {
-            "baseline": {"config": base_id, **{k: mb[k] for k in ("accuracy", "abstain_rate", "p95_ms")},
-                         "golden": summarize(evaluate(self.cls(self.reg.get(base_id), self.train),
-                                                      self.golden))["accuracy"]},
-            "current": {"config": cur_id, "status": self.reg.status(cur_id),
-                        **{k: mc[k] for k in ("accuracy", "abstain_rate", "p95_ms")},
-                        "golden": summarize(evaluate(self.cls(self.reg.get(cur_id), self.train),
-                                                     self.golden))["accuracy"],
-                        "body": self.reg.get(cur_id)},
-            "improvement": {"accuracy_delta": round(mean, 4), "ci95": [round(lo, 4), round(hi, 4)],
-                            "significant": lo > 0, "benchmark_n": n},
-            "production_history": [(h["config_id"], h["reason"]) for h in self.reg.history(self.name)],
-            "experiments": self.store.q("SELECT COUNT(*) n FROM experiments")[0]["n"],
-            "audit_chain_valid": self.guard.verify_audit(),
-        }
-
-    def status(self):
-        cid = self.reg.production(self.name)
-        return {"production": cid, "status": self.reg.status(cid), "config": self.reg.get(cid),
-                "live_metrics": self.tel.metrics(self.name, cid),
-                "configs": self.store.q("SELECT id,status,note FROM configs ORDER BY version")}
 
 
 def dumps(obj):
