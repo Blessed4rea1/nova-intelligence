@@ -6,7 +6,7 @@ way through this class to change a config without both.
 
 * register() can only add an inert candidate. Candidates need no authorisation
   because nothing serves one until promote() accepts a Guardian token for it.
-* set_status() can only reject a candidate. It refuses any config that has ever
+* set_status() can only mark a candidate as not promoted. It refuses any config that has ever
   been in production.
 * Production changes only through promote() (single-use Guardian token),
   rollback() (back to a config that was promoted before) and confirm_canary().
@@ -19,7 +19,10 @@ import time
 
 from .store import canon, sha
 
-REJECTIONS = frozenset({"rejected_guardian", "rejected_experiment", "rejected_gate"})
+# Why a candidate was not promoted. "outranked" means it did improve on production,
+# but another candidate in the same cycle did at least as well.
+NOT_PROMOTED = frozenset({"rejected_guardian", "rejected_experiment", "rejected_gate",
+                          "outranked"})
 
 
 class Registry:
@@ -63,8 +66,8 @@ class Registry:
                           (agent, cid, time.time(), reason))
 
     def set_status(self, cid, status, actor="cie", action=None, detail=None):
-        """Reject a candidate. Repeating the same status without detail does nothing."""
-        if status not in REJECTIONS:
+        """Mark a candidate as not promoted. Repeating the same status without detail does nothing."""
+        if status not in NOT_PROMOTED:
             raise PermissionError(f"status {status!r} can only be set by promote, rollback or "
                                   "canary confirmation")
         self.g.require_anchor()
@@ -73,7 +76,7 @@ class Registry:
 
         def update():
             current = self.status(cid)
-            if current != "candidate" and current not in REJECTIONS:
+            if current != "candidate" and current not in NOT_PROMOTED:
                 raise PermissionError(f"{cid} has been in production (status {current!r})")
             self._write_status(cid, status)
             return {"from": current}

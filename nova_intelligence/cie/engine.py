@@ -183,8 +183,10 @@ class CIE(CIEInspector):
             exp = self.runner.run(pid, base_id, base, cid, cfg)
             if exp["verdict"] == "improved" and (best is None or exp["delta"] > best[2]["delta"]):
                 if best:
-                    self._proposal(best[3], best[0], "outranked")
+                    self._proposal(best[3], best[0], "outranked", outranked_by=cid)
                 best = (cid, cfg, exp, pid, g)
+            elif exp["verdict"] == "improved":
+                self._proposal(pid, cid, "outranked", outranked_by=best[0])
             else:
                 self._proposal(pid, cid, "rejected_experiment")
         out["proposals"] = self.store.q("SELECT COUNT(*) n FROM proposals WHERE cycle=?", (n,))[0]["n"]
@@ -203,10 +205,15 @@ class CIE(CIEInspector):
                     "action": f"promoted {cid} (canary)" if ok else "blocked: " + "; ".join(reasons)})
         return self._end(out)
 
-    def _proposal(self, pid, cid, status, reasons=None):
+    def _proposal(self, pid, cid, status, reasons=None, outranked_by=None):
+        """Record what happened to a candidate. Purely descriptive: the choice was
+        already made, and no later decision reads these statuses."""
         self.store.x("UPDATE proposals SET status=? WHERE id=?", (status, pid))
-        if status.startswith("rejected"):
-            self.reg.set_status(cid, status, detail={"reasons": reasons} if reasons else None)
+        detail = {"reasons": reasons} if reasons else {}
+        if outranked_by:
+            detail["outranked_by"] = outranked_by
+        if status == "outranked" or status.startswith("rejected"):
+            self.reg.set_status(cid, status, detail=detail)
 
     def _end(self, out):
         self.guard.audit("cie", "cycle_end", out)

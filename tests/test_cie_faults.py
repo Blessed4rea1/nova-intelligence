@@ -183,7 +183,7 @@ def replay(actions):
         if action == "config_registered":
             status[cid] = "candidate"
         elif action in ("rejected_gate", "rejected_experiment", "rejected_guardian",
-                        "deploy_blocked"):
+                        "deploy_blocked", "outranked"):
             status[cid] = payload["status"]
         elif action == "promote":
             if payload["from"] and status[payload["from"]] in ("production", "canary"):

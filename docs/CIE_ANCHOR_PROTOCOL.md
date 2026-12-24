@@ -70,8 +70,17 @@ If an anchor is deleted straight after a completed migration, with no later reco
 Each change goes through `Guardian.audit(..., mutate=...)`. That checks the anchor, then saves the change and its audit record in one SQLite transaction, so neither can exist alone.
 
 - `register()` only adds candidates. They need no authorisation, because nothing serves one until it is promoted.
-- `set_status()` only rejects candidates. It refuses any config that has been in production.
+- `set_status()` only records why a candidate was not promoted. It refuses any config that has been in production.
 - Production changes only through `promote()` (single-use Guardian token), `rollback()` (to a config promoted earlier) and `confirm_canary()`.
+
+| Status | Meaning |
+|---|---|
+| `rejected_guardian` | Broke a Guardian rule |
+| `rejected_experiment` | Did not improve on production in the experiment |
+| `outranked` | Improved, but another candidate in the same cycle did at least as well |
+| `rejected_gate` | The best candidate of its cycle, but blocked by the Critic or another gate check |
+
+These describe decisions and never influence them. `outranked` records name the other candidate in `outranked_by`. Before `outranked` was added, those candidates were usually recorded as `rejected_experiment`. Older records are not rewritten, so for them compare the `experiments` table, where the verdict is `improved`.
 
 Spending a token is a separate step before promotion. If promotion then fails, production is unchanged and a new authorisation is needed.
 
