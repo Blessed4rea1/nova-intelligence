@@ -17,8 +17,9 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
-SPEC_VERSION = "1.1"
+SPEC_VERSION = "1.2"
 
 
 # ----------------------------------------------------------------- interface
@@ -68,6 +69,19 @@ IMMUTABLE: dict[str, str] = {
     "ALIA_EXTRACTION_MODE": "off",      # benchmarks must not write new memories
     "ALIA_DB_BACKUP_ON_MIGRATE": "0",
     "ALIA_DAILY_REQUEST_BUDGET": "200",
+}
+# Also fixed. Names checked against ALIA's config.py: ALIA_AI_BASE_URL is the current
+# name and wins over the older ALIA_OLLAMA_URL. Proxy settings point at the loopback
+# discard port, so a library that honours them can't reach another host. This does not
+# stop code that opens its own sockets; only a firewall or separate machine can.
+LOCAL_AI_URL = "http://127.0.0.1:11434"
+_NO_ROUTE = "http://127.0.0.1:9"
+LOCAL_ONLY: dict[str, str] = {
+    "ALIA_AI_BASE_URL": LOCAL_AI_URL,
+    "HTTP_PROXY": _NO_ROUTE,
+    "HTTPS_PROXY": _NO_ROUTE,
+    "ALL_PROXY": _NO_ROUTE,
+    "NO_PROXY": "127.0.0.1,localhost,::1",
 }
 PINNED_PER_EXPERIMENT = ("ALIA_AI_MODEL",)  # fixed for the whole experiment, recorded
 
@@ -190,18 +204,40 @@ def is_success(results: list[ExecutionResult], metrics: EvaluationMetrics) -> bo
 # ----------------------------------------------------------------- isolation
 def build_test_env(candidate: Candidate, sandbox: Path, model: str,
                    parent_env: dict[str, str]) -> dict[str, str]:
-    """Clean-slate env: passthrough basics + immutable + candidate + sandbox DB."""
+    """Clean-slate env: passthrough basics + candidate + sandbox DB + fixed settings.
+
+    Refuses an invalid candidate, and applies the fixed settings last.
+    """
+    violations = candidate.violations()
+    if violations:
+        raise ValueError("invalid candidate: " + "; ".join(violations))
     env = {k: parent_env[k] for k in ENV_PASSTHROUGH if k in parent_env}
+    env.update({k: str(v) for k, v in candidate.parameters.items()})
     env.update(IMMUTABLE)
+    env.update(LOCAL_ONLY)
     env["ALIA_AI_MODEL"] = env["ALIA_EXTRACTION_MODEL"] = model
     env["ALIA_DB_PATH"] = str((sandbox / "alia_test.db").resolve())
-    env.update({k: str(v) for k, v in candidate.parameters.items()})
     return env
 
 
+LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def check_isolation(env: dict[str, str], alia_root: Path, sandbox: Path,
-                    protected_paths: tuple[Path, ...] = ()) -> list[str]:
-    """Fail closed: any violation means no experiment runs."""
+                    protected_paths: tuple[Path, ...] = (),
+                    harness_settings: tuple[str, ...] = ()) -> list[str]:
+    """Fail closed: any violation means no experiment runs.
+
+    harness_settings names extra variables that the caller creates itself, such
+    as a random session key. Never list a variable copied from the parent.
+    """
     v = []
     db = env.get("ALIA_DB_PATH")
     if not db:
@@ -219,15 +255,20 @@ def check_isolation(env: dict[str, str], alia_root: Path, sandbox: Path,
             v.append("ALIA_DB_PATH is outside the sandbox directory")
         if alia_root.resolve() in sandbox.resolve().parents or sandbox.resolve() == alia_root.resolve():
             v.append("sandbox must not live inside the ALIA folder")
-    for k, val in IMMUTABLE.items():
+    for k, val in {**IMMUTABLE, **LOCAL_ONLY}.items():
         if env.get(k) != val:
             v.append(f"{k} must be {val!r}")
     for k in env:
-        if FORBIDDEN_ENV.search(k):
+        # Blank is allowed: it stops ALIA picking up a real value from elsewhere.
+        if FORBIDDEN_ENV.search(k) and env[k] and k not in harness_settings:
             v.append(f"forbidden variable present: {k}")
+        if k.upper().endswith("_URL") and env[k] and _host(env[k]) not in LOOPBACK:
+            v.append(f"{k} is not a loopback address")
     for k in env:
         if k.startswith("ALIA_") and k not in IMMUTABLE and k not in ALLOWLIST \
-                and k not in PINNED_PER_EXPERIMENT and k not in ("ALIA_DB_PATH", "ALIA_EXTRACTION_MODEL"):
+                and k not in LOCAL_ONLY and k not in PINNED_PER_EXPERIMENT \
+                and k not in ("ALIA_DB_PATH", "ALIA_EXTRACTION_MODEL") \
+                and k not in harness_settings and not (FORBIDDEN_ENV.search(k) and not env[k]):
             v.append(f"unexpected ALIA setting: {k}")
     return v
 

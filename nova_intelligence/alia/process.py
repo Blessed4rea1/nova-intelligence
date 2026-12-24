@@ -1,4 +1,8 @@
-"""Lifecycle management for an isolated ALIA subprocess."""
+"""Lifecycle management for a separately configured ALIA subprocess.
+
+The process runs as the current user. See sandbox.py for what that does and
+does not isolate.
+"""
 
 from __future__ import annotations
 
@@ -310,7 +314,10 @@ class ALIAProcessManager:
         )
 
         try:
-            opener = urllib.request.build_opener(_NoRedirectHandler())
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),  # never through a system proxy
+                _NoRedirectHandler(),
+            )
             with opener.open(request, timeout=1.5) as response:
                 return response.status == 200 and response.geturl() == url
         except (urllib.error.URLError, TimeoutError, OSError):

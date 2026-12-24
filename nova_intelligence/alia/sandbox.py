@@ -1,4 +1,14 @@
-﻿"""Safety primitives for running ALIA in an isolated NOVA sandbox."""
+﻿"""Configuration isolation for running a test copy of ALIA from NOVA.
+
+What this does: starts ALIA as a separate process with its own database, a
+clean environment, local-only AI, automatic memory saving off, and no secrets
+inherited from NOVA. It refuses to start if any Stage 1 rule in adapter_spec.py
+is broken.
+
+What this does NOT do: contain untrusted code. ALIA runs as the current user and
+can read and write the same files, start programs and open network connections.
+Use a separate account, virtual machine or container for code you don't trust.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +19,34 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict
 
+from .adapter_spec import IMMUTABLE, LOCAL_AI_URL, LOCAL_ONLY, check_isolation
+
 
 DEFAULT_PORT = 5051
 DEFAULT_MODEL = "qwen2.5-coder:3b"
-DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_URL = LOCAL_AI_URL
+
+# Blank values, so that ALIA has no cloud key to use. An empty variable also wins
+# over a settings file that only fills in variables that are not set.
+BLANKED_SECRETS = (
+    "GROQ_API_KEY",
+    "MISTRAL_API_KEY",
+    "NVIDIA_API_KEY",
+    "ALIA_OWNER_PASSWORD_HASH",
+)
+
+# Set here on top of the Stage 1 settings; none is copied from the parent process.
+HARNESS_SETTINGS = (
+    "ALIA_PORT",
+    "ALIA_ALLOWED_HOSTS",
+    "ALIA_TRUSTED_PROXY_HOPS",
+    "ALIA_USER_NAME",
+    "ALIA_SECRET_KEY",
+    # Older names that ALIA still accepts. The current names take priority.
+    "ALIA_CHAT_PROVIDER",
+    "ALIA_MODEL",
+    "ALIA_OLLAMA_URL",
+)
 
 
 class SandboxSafetyError(RuntimeError):
@@ -232,16 +266,37 @@ def build_sandbox_environment(
     paths.validate()
 
     env = _windows_runtime_environment()
+    env.update(IMMUTABLE)
+    env.update(LOCAL_ONLY)
+    env.update({name: "" for name in BLANKED_SECRETS})
     env.update({
         "PYTHONNOUSERSITE": "1",
         "PYTHONUTF8": "1",
         "ALIA_DB_PATH": str(paths.database_path),
-        "ALIA_HOST": "127.0.0.1",
         "ALIA_PORT": str(port),
         "ALIA_ALLOWED_HOSTS": "127.0.0.1,localhost,::1",
-        "ALIA_OLLAMA_URL": DEFAULT_OLLAMA_URL,
+        "ALIA_TRUSTED_PROXY_HOPS": "0",
+        "ALIA_AI_MODEL": model.strip(),
+        "ALIA_EXTRACTION_MODEL": model.strip(),
+        "ALIA_CHAT_PROVIDER": IMMUTABLE["ALIA_AI_PROVIDER"],
         "ALIA_MODEL": model.strip(),
+        "ALIA_OLLAMA_URL": DEFAULT_OLLAMA_URL,
         "ALIA_USER_NAME": "NOVA SANDBOX",
         "ALIA_SECRET_KEY": secrets.token_urlsafe(48),
     })
+
+    violations = check_isolation(
+        env,
+        paths.alia_root,
+        paths.runtime_dir,
+        protected_paths=(
+            paths.production_database_path,
+            paths.nova_root / "nova_cie.db",
+        ),
+        harness_settings=HARNESS_SETTINGS,
+    )
+    if violations:
+        raise SandboxSafetyError(
+            "Sandbox isolation rules failed: " + "; ".join(violations)
+        )
     return env

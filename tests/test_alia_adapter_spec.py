@@ -69,6 +69,30 @@ class TestIsolation(unittest.TestCase):
         self.assertTrue(check_isolation(env, self.alia, self.box))
 
 
+    def test_network_settings_are_fixed(self):
+        good = build_test_env(C, self.box, "m", {})
+        for name, value in (("ALIA_AI_BASE_URL", "https://api.example.com"),
+                            ("HTTPS_PROXY", "http://proxy.example:8080"), ("NO_PROXY", "*"),
+                            ("ALIA_OLLAMA_URL", "http://192.0.2.1:11434")):
+            v = check_isolation({**good, name: value}, self.alia, self.box)
+            self.assertTrue(any(name in x for x in v), name)
+
+    def test_invalid_candidate_cannot_build_an_environment(self):
+        for params in ({"PATH": "/evil"}, {"ALIA_AI_PROVIDER": "groq"},
+                       {"ALIA_DB_PATH": "x"}, {"ALIA_RECALL_MAX_CHARS": 10**6}):
+            with self.assertRaises(ValueError):
+                build_test_env(Candidate("c", "h", "prompt_v1", params), self.box, "m", {})
+
+    def test_secrets_are_refused_unless_blank_or_declared_by_the_harness(self):
+        env = build_test_env(C, self.box, "m", {})
+        self.assertEqual(check_isolation({**env, "GROQ_API_KEY": ""}, self.alia, self.box), [])
+        self.assertTrue(check_isolation({**env, "GROQ_API_KEY": "x"}, self.alia, self.box))
+        generated = {**env, "ALIA_SECRET_KEY": "random"}
+        self.assertTrue(check_isolation(generated, self.alia, self.box))
+        self.assertEqual(check_isolation(generated, self.alia, self.box,
+                                         harness_settings=("ALIA_SECRET_KEY",)), [])
+
+
 class TestOutcomes(unittest.TestCase):
     def test_incomplete_is_never_success(self):
         r = [ExecutionResult("k", Status.SUCCESS, ["ok"], 10.0)]
