@@ -4,7 +4,10 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
+from nova_intelligence.cie import benchmark
 from nova_intelligence.cie.agent import KeywordNBAgent as A
 from nova_intelligence.cie.engine import CIE
 
@@ -72,7 +75,16 @@ class TestOutranked(unittest.TestCase):
                 self.assertTrue(cie.guard.verify_audit())
 
     def test_every_decision_matches_the_old_labels(self):
-        """Real cycles, new and old labels side by side, including restarts."""
+        """Real cycles, new and old labels side by side, including restarts.
+
+        The Critic also compares speed, using the real clock, so two runs of the same
+        code can differ on a busy computer. The clock is fixed to compare only labels.
+        """
+        clock = SimpleNamespace(perf_counter=lambda: 0.0)
+        patcher = mock.patch.object(benchmark, "time", clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
         def history(name, cls):
             out = []
             for cycles in (3, 1, 2):
