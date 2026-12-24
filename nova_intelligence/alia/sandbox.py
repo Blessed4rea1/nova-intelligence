@@ -3,7 +3,7 @@
 What this does: starts ALIA as a separate process with its own database, a
 clean environment, local-only AI, automatic memory saving off, and no secrets
 inherited from NOVA. It refuses to start if any Stage 1 rule in adapter_spec.py
-is broken.
+is broken, and launcher.py stops ALIA if anything changes these settings later.
 
 What this does NOT do: contain untrusted code. ALIA runs as the current user and
 can read and write the same files, start programs and open network connections.
@@ -35,6 +35,15 @@ BLANKED_SECRETS = (
     "ALIA_OWNER_PASSWORD_HASH",
 )
 
+# ALIA's own defaults, fixed so that a settings file can't loosen them.
+LIMITS = {
+    "ALIA_LOGIN_MAX_ATTEMPTS": "5",
+    "ALIA_LOGIN_GLOBAL_MAX_ATTEMPTS": "50",
+    "ALIA_LOGIN_WINDOW_SECONDS": "900",
+    "ALIA_CHAT_RATE_PER_MINUTE": "20",
+    "ALIA_PASSWORD_HASH_ITERATIONS": "600000",
+}
+
 # Set here on top of the Stage 1 settings; none is copied from the parent process.
 HARNESS_SETTINGS = (
     "ALIA_PORT",
@@ -46,6 +55,7 @@ HARNESS_SETTINGS = (
     "ALIA_CHAT_PROVIDER",
     "ALIA_MODEL",
     "ALIA_OLLAMA_URL",
+    *LIMITS,
 )
 
 
@@ -269,6 +279,7 @@ def build_sandbox_environment(
     env.update(IMMUTABLE)
     env.update(LOCAL_ONLY)
     env.update({name: "" for name in BLANKED_SECRETS})
+    env.update(LIMITS)
     env.update({
         "PYTHONNOUSERSITE": "1",
         "PYTHONUTF8": "1",

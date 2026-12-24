@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from nova_intelligence.alia.process import (
+    LAUNCHER,
     ALIAProcessError,
     ALIAProcessManager,
 )
@@ -170,7 +171,7 @@ class TestALIAProcessManager(unittest.TestCase):
         args, kwargs = run.call_args
 
         self.assertEqual(args[0][0], str(self.python))
-        self.assertEqual(args[0][1], str(self.manager.setup_script))
+        self.assertEqual(args[0][1:], [str(LAUNCHER), str(self.manager.setup_script)])
         self.assertEqual(kwargs["cwd"], str(self.alia))
         self.assertEqual(
             kwargs["env"]["ALIA_DB_PATH"],
@@ -364,7 +365,7 @@ class TestALIAProcessManager(unittest.TestCase):
 
         self.assertEqual(
             args[0],
-            [str(self.python), str(self.manager.app_script)],
+            [str(self.python), str(LAUNCHER), str(self.manager.app_script)],
         )
         self.assertEqual(kwargs["cwd"], str(self.alia))
         self.assertEqual(

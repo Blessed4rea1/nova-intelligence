@@ -50,7 +50,9 @@ It keeps a test copy of ALIA away from your real ALIA **by configuration**:
 
 NOVA checks these rules each time and refuses to start ALIA if one fails. NOVA also never uses a system proxy when it talks to ALIA, so the password stays on this computer.
 
-It does **not** contain hostile code. ALIA runs as your own Windows user, so it can read your files, start programs and open network connections. Use a separate account, virtual machine or container for code you don't trust. Settings that ALIA loads for itself, such as from its own `.env` file, are also outside NOVA's control.
+It does **not** contain hostile code. ALIA runs as your own Windows user, so it can read your files, start programs and open network connections. Use a separate account, virtual machine or container for code you don't trust.
+
+NOVA also locks the settings while ALIA runs. If anything in ALIA, such as its own `.env` loader, tries to add, change or remove an ALIA setting, API key or proxy setting, ALIA stops at once and the sandbox log names the setting. This catches mistakes, not hostile code.
 
 ```python
 from nova_intelligence import NovaRuntime
