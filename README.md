@@ -39,7 +39,18 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
 - **Provider permissions can't be downgraded.** Declarations are unioned across the class hierarchy, and any provider with a non-loopback `base_url` needs `llm:cloud`. The router no longer exposes raw provider objects.
-- **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. Untrusted code belongs in the sandbox, as a separate process.
+- **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. The ALIA sandbox is **not** a place for untrusted code (see below).
+
+### What the ALIA sandbox does and doesn't do
+It keeps a test copy of ALIA away from your real ALIA **by configuration**:
+- its own database inside NOVA's `.sandbox` folder, never ALIA's real one or `nova_cie.db`
+- a clean environment: no API keys or secrets are inherited from NOVA
+- local Ollama only, with proxy settings that lead nowhere for anything else
+- automatic memory extraction off
+
+NOVA checks these rules each time and refuses to start ALIA if one fails. NOVA also never uses a system proxy when it talks to ALIA, so the password stays on this computer.
+
+It does **not** contain hostile code. ALIA runs as your own Windows user, so it can read your files, start programs and open network connections. Use a separate account, virtual machine or container for code you don't trust. Settings that ALIA loads for itself, such as from its own `.env` file, are also outside NOVA's control.
 
 ```python
 from nova_intelligence import NovaRuntime

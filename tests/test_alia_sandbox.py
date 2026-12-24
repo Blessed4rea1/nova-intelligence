@@ -1,14 +1,19 @@
 ﻿"""Regression tests for ALIA sandbox path and environment isolation."""
 
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from nova_intelligence.alia import sandbox
+from nova_intelligence.alia.adapter_spec import IMMUTABLE, LOCAL_ONLY
 from nova_intelligence.alia.sandbox import (
+    BLANKED_SECRETS,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_URL,
     SandboxPaths,
@@ -246,6 +251,75 @@ class TestSandboxEnvironment(unittest.TestCase):
         self.assertNotIn("PYTHONPATH", env)
         self.assertNotIn("OLLAMA_HOST", env)
         self.assertNotIn("CUSTOM_SECRET", env)
+
+    def test_environment_satisfies_every_stage_one_rule(self):
+        with patch.dict(os.environ, {}, clear=True):
+            env = build_sandbox_environment(self.paths)
+        for rules in (IMMUTABLE, LOCAL_ONLY):
+            for name, value in rules.items():
+                self.assertEqual(env[name], value, name)
+
+    def test_alia_resolves_only_local_settings(self):
+        """Apply the precedence in ALIA's config.py, with a personal settings
+        file that fills in whatever is not already set."""
+        personal = {
+            "ALIA_AI_PROVIDER": "groq", "ALIA_CHAT_PROVIDER": "groq",
+            "ALIA_AI_MODEL": "cloud-model", "ALIA_NVIDIA_MODEL": "cloud-model",
+            "ALIA_EXTRACTION_MODEL": "cloud-model", "ALIA_EXTRACTION_MODE": "thread",
+            "ALIA_AI_BASE_URL": "https://api.example.com", "ALIA_ENV": "production",
+            "ALIA_HOST": "0.0.0.0", "ALIA_HOST_ROLE": "laptop",
+            "ALIA_DB_PATH": "C:\\real\\alia_memory.db", "ALIA_SECRET_KEY": "real",
+            "ALIA_OWNER_PASSWORD_HASH": "real", "ALIA_TRUSTED_PROXY_HOPS": "1",
+            "GROQ_API_KEY": "real", "MISTRAL_API_KEY": "real", "NVIDIA_API_KEY": "real",
+        }
+        with patch.dict(os.environ, personal, clear=True):
+            env = build_sandbox_environment(self.paths, model="local-model")
+        self.assertFalse({"real", "groq", "cloud-model"} & set(env.values()))
+        seen = {**personal, **env}
+
+        def first(*names):
+            return next((seen[n] for n in names if seen.get(n)), "")
+
+        self.assertEqual(first("ALIA_AI_PROVIDER", "ALIA_CHAT_PROVIDER"), "ollama")
+        self.assertEqual(first("ALIA_AI_MODEL", "ALIA_MODEL"), "local-model")
+        self.assertEqual(first("ALIA_EXTRACTION_MODEL"), "local-model")
+        self.assertEqual(first("ALIA_AI_BASE_URL", "ALIA_OLLAMA_URL"), DEFAULT_OLLAMA_URL)
+        self.assertEqual(seen["ALIA_EXTRACTION_MODE"], "off")
+        self.assertEqual(seen["ALIA_ENV"], "development")
+        self.assertEqual(seen["ALIA_HOST"], "127.0.0.1")
+        self.assertEqual(seen["ALIA_DB_PATH"], str(self.paths.database_path))
+        for name in BLANKED_SECRETS:
+            self.assertEqual(seen[name], "", name)
+
+    def test_refuses_to_build_if_a_rule_is_broken(self):
+        for name, value in (("ALIA_AI_PROVIDER", "groq"), ("ALIA_EXTRACTION_MODE", "thread"),
+                            ("ALIA_HOST", "0.0.0.0")):
+            with self.subTest(name=name):
+                with patch.object(sandbox, "IMMUTABLE", {**IMMUTABLE, name: value}):
+                    with self.assertRaisesRegex(SandboxSafetyError, name):
+                        build_sandbox_environment(self.paths)
+
+    def test_child_process_has_no_route_except_loopback(self):
+        """Runs a real child process. Nothing is sent to any other computer."""
+        script = (
+            "import json, urllib.request as r\n"
+            "try:\n"
+            "    r.urlopen('http://sandbox-test.invalid/', timeout=5); reached = True\n"
+            "except OSError:\n"
+            "    reached = False\n"
+            "print(json.dumps({'proxies': r.getproxies(), 'reached': reached,\n"
+            "    'loopback_direct': bool(r.proxy_bypass('127.0.0.1')),\n"
+            "    'other_direct': bool(r.proxy_bypass('sandbox-test.invalid'))}))\n")
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://real-proxy.invalid:8080"}):
+            env = build_sandbox_environment(self.paths)
+        done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        seen = json.loads(done.stdout)
+        self.assertEqual({seen["proxies"][k] for k in ("http", "https", "all")},
+                         {"http://127.0.0.1:9"})
+        self.assertEqual((seen["reached"], seen["loopback_direct"], seen["other_direct"]),
+                         (False, True, False))
 
     def test_generates_new_secret_for_each_environment(self):
         with patch.dict(os.environ, {}, clear=True):

@@ -189,7 +189,10 @@ class ALIAHTTPClient:
         self.timeout = float(timeout)
 
         self._cookie_jar = http.cookiejar.CookieJar()
+        # An empty ProxyHandler turns off proxies from the environment and from
+        # Windows settings. Without it the owner password could be sent to one.
         self._opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(self._cookie_jar),
             _SameOriginRedirectHandler(),
         )
