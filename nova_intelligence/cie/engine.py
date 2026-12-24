@@ -131,8 +131,11 @@ class CIE(CIEInspector):
             raise
         self.runner = ExperimentRunner(self.store, self.tel, agent_cls, self.train,
                                        generate(300, SEEDS["dev"]))
-        self.proposer = Proposer(agent_cls.SCHEMA, seed=proposer_seed)
-        self.critic = Critic(agent_cls, self.train, self.golden, seed=critic_seed)
+        # Move both seeds on with history. Otherwise every new process repeats the same
+        # proposals, and reviews them on the same "fresh" data. Still reproducible.
+        done = self.cycle_no() - 1
+        self.proposer = Proposer(agent_cls.SCHEMA, seed=proposer_seed + done)
+        self.critic = Critic(agent_cls, self.train, self.golden, seed=critic_seed + done)
         self.gate = DeploymentGate(self.reg, self.guard, self.tel)
         self.live_batch, self.k = live_batch, candidates_per_cycle
         if self.reg.production(self.name) is None:

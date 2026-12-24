@@ -411,6 +411,12 @@ class TestMigration(EstablishedBase):
         migrate_anchor(self.db, **ACK)
         shutil.copyfile(self.anchor, self.db + ".migration.audit-head.tmp")
         self.assertIn("migrate-anchor", self.assert_refused(StagedEvidence))
+        with self.unchanged():
+            code, out, _ = run_cli("--db", self.db, "verify")
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("ANCHOR OPERATION UNFINISHED"))
+        self.assertIn("run 'migrate-anchor' again", out)
+        self.assertNotIn("STAGED ANCHOR UNRESOLVED", out)
         self.assertTrue(migrate_anchor(self.db, **ACK)["already_complete"])
         CIE(self.db).store.close()
 
