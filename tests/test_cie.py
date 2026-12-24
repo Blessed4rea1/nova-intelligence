@@ -132,6 +132,30 @@ class TestEndToEnd(Base):
         self.assertEqual(rep["current"]["body"]["permissions"], A.DEFAULT["permissions"])
         self.assertTrue(rep["audit_chain_valid"])
 
+    def test_restarting_does_not_repeat_proposals_or_review_data(self):
+        self.cie.store.close()
+        proposals, review_seeds = [], []
+        for _ in range(5):  # like running "cycle -n 1" five times
+            cie = CIE(self.db)
+            try:
+                review = cie.critic.review
+
+                def recorded(base, cand):
+                    result = review(base, cand)
+                    review_seeds.append(result["seed"])
+                    return result
+
+                cie.critic.review = recorded
+                out = cie.run_cycle()
+                if out["weaknesses"]:
+                    proposals.append(out["proposals"])
+            finally:
+                cie.store.close()
+        self.assertGreater(len(proposals), 2)
+        self.assertTrue(all(proposals), proposals)
+        self.assertGreater(len(review_seeds), 1)
+        self.assertEqual(len(set(review_seeds)), len(review_seeds))
+
     def test_telemetry_persists_across_restart(self):
         self.cie.run(1)
         n = self.cie.store.q("SELECT COUNT(*) n FROM telemetry")[0]["n"]

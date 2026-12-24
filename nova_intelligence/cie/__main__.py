@@ -67,11 +67,15 @@ def inspect(cmd, db):
         print("AUDIT CHAIN TAMPERED")
     elif a.anchor not in ("valid", "not_used"):
         print(f"AUDIT ANCHOR {a.anchor.upper()}")
-    else:
+    elif a.staged_evidence:
         print("STAGED ANCHOR UNRESOLVED")
+    else:
+        print("ANCHOR OPERATION UNFINISHED")
     print(f"internal chain: {'valid' if a.chain_valid else 'INVALID'} - {a.chain_detail}")
     print(f"external anchor: {a.anchor} - {a.anchor_detail}")
     print(f"staged anchor: {'PRESENT, unresolved' if a.staged_evidence else 'none'}")
+    if a.unfinished:
+        print(f"unfinished operation: run '{a.unfinished}' again")
     print(f"records: {a.records}, head: {a.head}")
     return 0 if a.ok else 1
 
