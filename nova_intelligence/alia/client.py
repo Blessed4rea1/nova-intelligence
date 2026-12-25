@@ -43,6 +43,10 @@ class ALIAProtocolError(ALIAClientError):
     """ALIA returned an unexpected or malformed response."""
 
 
+class ALIATimeoutError(ALIAClientError):
+    """ALIA did not answer within the client's timeout."""
+
+
 class ALIAMessageLimitError(ValueError):
     """The conversation is longer than ALIA accepts."""
 
@@ -347,11 +351,15 @@ class ALIAHTTPClient:
                 exc.close()
 
         except (socket.timeout, TimeoutError) as exc:
-            raise ALIAClientError(
+            raise ALIATimeoutError(
                 f"Request to ALIA timed out after {self.timeout:g} seconds"
             ) from exc
 
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (socket.timeout, TimeoutError)):
+                raise ALIATimeoutError(
+                    f"Request to ALIA timed out after {self.timeout:g} seconds"
+                ) from exc
             raise ALIAClientError(
                 "Could not connect to ALIA"
             ) from exc

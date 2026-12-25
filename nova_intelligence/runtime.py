@@ -1,6 +1,6 @@
 """Explicit application composition for NOVA INTELLIGENCE."""
 
-from typing import Optional, Tuple
+from typing import Mapping, Optional, Tuple
 
 from nova_intelligence.alia import ALIAHTTPClient
 from nova_intelligence.orchestration import (
@@ -31,6 +31,9 @@ class NovaRuntime:
     Every task is recorded in ``task_log``, which the caller opens and closes.
     Without one, no task runs.
 
+    ``time_limits`` maps agent names to seconds and replaces their defaults.
+    A task can ask for less time than its agent's limit, never more.
+
     The agent registry is sealed once composition finishes. This runtime
     does not start processes, authenticate clients, close dependencies,
     or execute CIE improvement cycles.
@@ -42,6 +45,7 @@ class NovaRuntime:
         alia_client: Optional[ALIAHTTPClient] = None,
         authority: Optional[ContextAuthority] = None,
         task_log: Optional[TaskLog] = None,
+        time_limits: Optional[Mapping[str, float]] = None,
     ) -> None:
         if not isinstance(provider_router, ProviderRouter):
             raise TypeError("provider_router must be a ProviderRouter")
@@ -61,11 +65,18 @@ class NovaRuntime:
         elif not isinstance(task_log, TaskLog):
             raise TypeError("task_log must be a TaskLog or None")
 
-        registry = AgentRegistry()
-        registry.register(LLMAgent(provider_router))
+        agents = [LLMAgent(provider_router)]
 
         if alia_client is not None:
-            registry.register(ALIAAgent(alia_client))
+            agents.append(ALIAAgent(alia_client))
+
+        limits = dict(time_limits or {})
+        registry = AgentRegistry()
+        for agent in agents:
+            registry.register(agent, limits.pop(agent.NAME, None))
+
+        if limits:
+            raise ValueError("time_limits names agents that are not registered")
 
         registry.seal()
         self._registry = registry

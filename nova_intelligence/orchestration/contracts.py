@@ -43,14 +43,36 @@ def _freeze(value: Any) -> Any:
     )
 
 
+MAX_TIME_LIMIT_SECONDS = 3600.0
+
+
+def validate_time_limit(value: Any) -> float:
+    """Return a time limit in seconds as a float, or raise ValueError."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 < value <= MAX_TIME_LIMIT_SECONDS
+    ):
+        raise ValueError(
+            "time limit must be more than 0 and at most {:g} seconds".format(
+                MAX_TIME_LIMIT_SECONDS)
+        )
+    return float(value)
+
+
 @dataclass(frozen=True)
 class Task:
-    """A validated request dispatched to one explicitly named agent."""
+    """A validated request dispatched to one explicitly named agent.
+
+    ``time_limit`` can shorten the agent's own limit, in seconds. A longer one
+    has no effect.
+    """
 
     task_id: str
     agent: str
     input: Mapping[str, Any]
     metadata: Mapping[str, Any]
+    time_limit: Optional[float] = None
 
     def __post_init__(self):
         _require_text(self.task_id, "task_id")
@@ -60,6 +82,10 @@ class Task:
             raise ValueError("input must be a mapping")
         if not isinstance(self.metadata, Mapping):
             raise ValueError("metadata must be a mapping")
+
+        if self.time_limit is not None:
+            object.__setattr__(
+                self, "time_limit", validate_time_limit(self.time_limit))
 
         object.__setattr__(self, "input", _freeze(self.input))
         object.__setattr__(self, "metadata", _freeze(self.metadata))

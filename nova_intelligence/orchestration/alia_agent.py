@@ -8,6 +8,7 @@ from nova_intelligence.alia.client import (
     ALIAHTTPClient,
     ALIAMessageLimitError,
     ALIAProtocolError,
+    ALIATimeoutError,
 )
 from .agent import Agent
 from .contracts import ExecutionContext, ExecutionResult, Task
@@ -51,6 +52,7 @@ class ALIAAgent(Agent):
 
     NAME = "alia"
     REQUIRED_PERMISSIONS = frozenset({"alia:chat"})
+    TIME_LIMIT = 220.0  # above ALIAHTTPClient.DEFAULT_TIMEOUT
     MEMORY_PERMISSION = "alia:memory"
 
     def __init__(self, client):
@@ -119,6 +121,12 @@ class ALIAAgent(Agent):
                 task,
                 "ALIA_PROTOCOL_ERROR",
                 "ALIA returned an invalid response.",
+            )
+        except ALIATimeoutError:
+            return self._failure(
+                task,
+                "ALIA_TIMEOUT",
+                "ALIA did not answer in time.",
             )
         except ALIAClientError:
             return self._failure(

@@ -6,6 +6,7 @@ from .client import (
     ALIAHTTPClient,
     ALIAHTTPError,
     ALIAProtocolError,
+    ALIATimeoutError,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "ALIAAuthenticationError",
     "ALIAHTTPError",
     "ALIAProtocolError",
+    "ALIATimeoutError",
 ]

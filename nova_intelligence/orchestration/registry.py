@@ -3,6 +3,7 @@
 from types import MappingProxyType
 
 from .agent import Agent
+from .contracts import validate_time_limit
 
 
 class RegistrySealedError(RuntimeError):
@@ -10,7 +11,7 @@ class RegistrySealedError(RuntimeError):
 
 
 class AgentRegistry:
-    """Stores explicitly registered agents and their permission snapshots.
+    """Stores explicitly registered agents, their permissions and time limits.
 
     Call ``seal()`` once composition is finished; afterwards no agent can
     be added, so nothing can register a zero-permission agent at runtime.
@@ -19,6 +20,7 @@ class AgentRegistry:
     def __init__(self):
         self._agents = {}
         self._permissions = {}
+        self._time_limits = {}
         self._sealed = False
 
     def seal(self):
@@ -28,7 +30,8 @@ class AgentRegistry:
     def sealed(self):
         return self._sealed
 
-    def register(self, agent):
+    def register(self, agent, time_limit=None):
+        """Add an agent. ``time_limit`` replaces the agent's own TIME_LIMIT."""
         if self._sealed:
             raise RegistrySealedError("Agent registry is sealed")
         if not isinstance(agent, Agent):
@@ -70,7 +73,11 @@ class AgentRegistry:
                     "Agent permissions cannot contain surrounding whitespace"
                 )
 
+        time_limit = validate_time_limit(
+            agent.TIME_LIMIT if time_limit is None else time_limit)
+
         self._agents[name] = agent
+        self._time_limits[name] = time_limit
         self._permissions[name] = permissions
         return name
 
@@ -81,6 +88,9 @@ class AgentRegistry:
 
     def required_permissions(self, name):
         return self._permissions.get(name)
+
+    def time_limit(self, name):
+        return self._time_limits.get(name)
 
     def contains(self, name):
         return self.resolve(name) is not None
