@@ -65,6 +65,10 @@ If an anchor is deleted straight after a completed migration, with no later reco
 
 `recover-anchor` and `resolve-staged-anchor` each refuse a state left by the other and name the right command.
 
+## Other logs
+
+`AuditLog` holds the write protocol, and `Guardian` inherits it. The orchestrator's `TaskLog` uses it too, in its own database with its own anchor, so everything here about writes, states and recovery applies to both. `TaskLog` also holds a lock file while it is open, which CIE does not. The recovery commands don't check that lock.
+
 ## Registry changes
 
 Each change goes through `Guardian.audit(..., mutate=...)`. That checks the anchor, then saves the change and its audit record in one SQLite transaction, so neither can exist alone.

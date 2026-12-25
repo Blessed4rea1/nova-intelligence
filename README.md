@@ -61,14 +61,32 @@ NOVA also locks the settings while ALIA runs. If anything in ALIA, such as its o
 
 ```python
 from nova_intelligence import NovaRuntime
-from nova_intelligence.orchestration import ContextAuthority, Task
+from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 
 authority = ContextAuthority.from_policy_file("policy.json")   # keep outside NOVA's writable paths
-runtime = NovaRuntime(ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b")}), authority=authority)
-ctx = authority.issue("anfal")            # after you have authenticated the caller
-runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
+router = ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b")})
+with TaskLog("nova_tasks.db") as log:     # keep it open for as long as NOVA runs
+    runtime = NovaRuntime(router, authority=authority, task_log=log)
+    ctx = authority.issue("anfal")        # after you have authenticated the caller
+    runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
 ```
+
+### Task log
+Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.
+
+| Record | When |
+|---|---|
+| `task_started` | Before the agent runs |
+| `task_finished` | When it ends, with its result code, time taken and output size |
+| `task_refused` | The context, agent or permissions were refused, so nothing ran |
+| `task_interrupted` | Written the next time the log opens, for a task with no recorded finish |
+
+- **No record, no run.** If the start can't be saved, the task does not run (`TASK_LOG_UNAVAILABLE`). `NovaRuntime` without a log runs nothing.
+- **If only the finish can't be saved,** the result is `TASK_RESULT_NOT_RECORDED` and the output is withheld. The task did run, so check before you repeat it.
+- **Message text is never recorded**, nor are outputs, metadata or error messages, only their sizes where useful. Task ids, request ids and error codes are kept if they look like identifiers (up to 64 letters, digits and `._:@/-`). Anything else becomes a SHA-256 fingerprint. Don't put private details in an id: a short one is stored as it is, and a fingerprint of a guessable text can be guessed.
+- **One process at a time.** A lock file (`nova_tasks.db.lock`) refuses a second one. Threads can share a `TaskLog`.
+- **Checking and recovery** use the CIE commands with `--db nova_tasks.db`: `verify`, `recover-anchor` and `resolve-staged-anchor`. If NOVA is killed while it is writing a record, the log refuses to open until you run the one it names. Stop NOVA first. Don't use `cycle` or `rollback` on it.
 
 ## Usage
 ```bash

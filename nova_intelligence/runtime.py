@@ -12,7 +12,9 @@ from nova_intelligence.orchestration import (
     LLMAgent,
     Orchestrator,
     Task,
+    TaskLog,
 )
+from nova_intelligence.orchestration.task_log import MissingTaskLog
 from nova_intelligence.providers import ProviderRouter
 
 
@@ -26,6 +28,9 @@ class NovaRuntime:
     come from the authority's policy, never from the caller. Without an
     authority the runtime uses an empty policy and denies everything.
 
+    Every task is recorded in ``task_log``, which the caller opens and closes.
+    Without one, no task runs.
+
     The agent registry is sealed once composition finishes. This runtime
     does not start processes, authenticate clients, close dependencies,
     or execute CIE improvement cycles.
@@ -36,6 +41,7 @@ class NovaRuntime:
         provider_router: ProviderRouter,
         alia_client: Optional[ALIAHTTPClient] = None,
         authority: Optional[ContextAuthority] = None,
+        task_log: Optional[TaskLog] = None,
     ) -> None:
         if not isinstance(provider_router, ProviderRouter):
             raise TypeError("provider_router must be a ProviderRouter")
@@ -50,6 +56,11 @@ class NovaRuntime:
         elif not isinstance(authority, ContextAuthority):
             raise TypeError("authority must be a ContextAuthority or None")
 
+        if task_log is None:
+            task_log = MissingTaskLog()
+        elif not isinstance(task_log, TaskLog):
+            raise TypeError("task_log must be a TaskLog or None")
+
         registry = AgentRegistry()
         registry.register(LLMAgent(provider_router))
 
@@ -58,7 +69,7 @@ class NovaRuntime:
 
         registry.seal()
         self._registry = registry
-        self._orchestrator = Orchestrator(registry, authority)
+        self._orchestrator = Orchestrator(registry, authority, task_log)
 
     @property
     def registry(self) -> AgentRegistry:
