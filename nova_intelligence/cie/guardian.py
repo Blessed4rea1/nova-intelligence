@@ -194,8 +194,33 @@ class Guardian:
     def _issue(self, config_id, evidence):
         token = sha(config_id + canon(evidence) + repr(time.time()) + os.urandom(16).hex())
         self.audit("guardian", "authorize_deploy", {"config": config_id, "token": token,
-                                                    "evidence": evidence})
+                                                    "evidence": evidence},
+                   lambda: {"production_seq": self._production_seq(config_id)})
         return token
+
+    def _production_seq(self, config_id):
+        """Newest production entry for this config's agent. Moves on every change."""
+        return self.s.q("SELECT MAX(seq) seq FROM production WHERE agent="
+                        "(SELECT agent FROM configs WHERE id=?)", (config_id,))[0]["seq"]
+
+    def why_expired(self, token, config_id):
+        """Why an approval no longer applies, or None if it still does.
+
+        The evidence compared a candidate with what was in production at the time,
+        so it says nothing once either of them has changed.
+        """
+        status = self.s.q("SELECT status FROM configs WHERE id=?", (config_id,))[0]["status"]
+        if status != "candidate":
+            return f"config is no longer a candidate (status {status!r})"
+        for r in self.s.q("SELECT payload FROM audit WHERE action='authorize_deploy'"):
+            p = json.loads(r["payload"])
+            if p["token"] == token and p["config"] == config_id:
+                if "production_seq" not in p:
+                    return "approval does not record what was in production"
+                if p["production_seq"] != self._production_seq(config_id):
+                    return "production has changed since the approval"
+                return None
+        return "no such approval"
 
     def consume_token(self, token, config_id):
         rows = self.s.q("SELECT payload FROM audit WHERE action='authorize_deploy'")

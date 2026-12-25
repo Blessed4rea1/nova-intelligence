@@ -116,6 +116,63 @@ class TestRegistryBoundary(unittest.TestCase):
         self.assertEqual(self.reg.production(A.NAME), self.candidate)
         self.assertTrue(self.cie.guard.verify_audit())
 
+    def approve(self, cid):
+        return self.cie.guard.authorize(cid, A.DEFAULT, self.reg.get(cid), PASSED)
+
+    def assert_expired(self, cid, token, why):
+        """Refused, recorded, and nothing but the token is used up."""
+        before = self.state()
+        with self.assertRaisesRegex(PermissionError, why):
+            self.reg.promote(A.NAME, cid, token, "old approval")
+        after = self.state()
+        self.assertEqual((after["configs"], after["production"]),
+                         (before["configs"], before["production"]))
+        self.assertEqual([r[2] for r in after["audit"][len(before["audit"]):]],
+                         ["token_used", "promote_denied"])
+        self.assertRegex(self.events("promote_denied")[-1]["reason"], why)
+        self.assertTrue(self.cie.guard.verify_audit())
+        with self.assertRaises(PermissionError):
+            self.reg.promote(A.NAME, cid, token, "again")
+
+    def test_approval_expires_when_the_config_is_rejected(self):
+        for status in ("rejected_gate", "rejected_experiment", "rejected_guardian", "outranked"):
+            with self.subTest(status=status):
+                cid = self.reg.register(A.NAME, {**A.DEFAULT, "alpha": 1.0 + len(status) / 10})
+                token = self.approve(cid)
+                self.reg.set_status(cid, status)
+                self.assert_expired(cid, token, "no longer a candidate")
+
+    def test_approval_expires_when_production_changes(self):
+        spare = self.reg.register(A.NAME, {**A.DEFAULT, "alpha": 2.0})
+        token = self.approve(spare)
+        self.promote(self.candidate)
+        self.assert_expired(spare, token, "production has changed")
+
+    def test_approval_expires_even_if_production_returns_to_the_same_config(self):
+        spare = self.reg.register(A.NAME, {**A.DEFAULT, "alpha": 2.0})
+        token = self.approve(spare)
+        self.promote(self.candidate)
+        self.reg.rollback(A.NAME, "test")
+        self.assertEqual(self.reg.production(A.NAME), self.v1)
+        self.assert_expired(spare, token, "production has changed")
+
+    def test_second_approval_expires_once_the_first_is_used(self):
+        first, second = self.approve(self.candidate), self.approve(self.candidate)
+        self.reg.promote(A.NAME, self.candidate, first, "x")
+        self.assert_expired(self.candidate, second, "no longer a candidate")
+
+    def test_approval_without_a_production_record_is_refused(self):
+        self.cie.guard.audit("guardian", "authorize_deploy", {  # as written by older versions
+            "config": self.candidate, "token": "old", "evidence": PASSED})
+        self.assert_expired(self.candidate, "old", "does not record")
+
+    def test_approval_survives_a_restart_while_nothing_has_changed(self):
+        token = self.approve(self.candidate)
+        again = CIE(self.db)
+        self.addCleanup(again.store.close)
+        again.reg.promote(A.NAME, self.candidate, token, "after restart")
+        self.assertEqual(again.reg.production(A.NAME), self.candidate)
+
     def test_failed_rollback_changes_nothing(self):
         self.assert_refused(RuntimeError, lambda: self.reg.rollback(A.NAME, "no target"))
         self.promote(self.candidate)

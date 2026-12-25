@@ -84,6 +84,10 @@ These describe decisions and never influence them. `outranked` records name the 
 
 Spending a token is a separate step before promotion. If promotion then fails, production is unchanged and a new authorisation is needed.
 
+Each approval records the newest `production` entry for its agent. `promote()` checks, in the same transaction as the change, that the config is still a `candidate` and that no newer entry exists. If either check fails, the token is spent, nothing changes, and `promote_denied` records why. Approvals made before this was recorded count as expired.
+
+A cycle that stops early can leave configs with the status `candidate`. The next cycle that looks for improvements tests them first, up to its usual number of candidates.
+
 ## Durability
 
 - **Files:** contents are flushed with `fsync`. On POSIX the folder is flushed too. On Windows, moves use `MOVEFILE_WRITE_THROUGH`, and sharing violations are retried for about half a second.
