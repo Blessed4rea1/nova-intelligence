@@ -7,6 +7,9 @@ from nova_intelligence.cie.agent import KeywordNBAgent as A
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.cie.guardian import Guardian, PolicyChanged, policy_for
 
+# What Guardian needs to see before it issues a deploy token.
+PASSED = {"experiment": {"verdict": "improved"}, "critic": {"passed": True}}
+
 
 def tmpdb():
     fd, p = tempfile.mkstemp(suffix=".db")
@@ -77,7 +80,7 @@ class TestRegistry(Base):
         cid = self.cie.reg.register(A.NAME, {**self.base, "lowercase": True})
         with self.assertRaises(PermissionError):
             self.cie.reg.promote(A.NAME, cid, "forged", "x")
-        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), {"t": 1})
+        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), PASSED)
         self.cie.reg.promote(A.NAME, cid, tok, "ok")
         self.assertEqual(self.cie.reg.production(A.NAME), cid)
         with self.assertRaises(PermissionError):  # replay
@@ -86,12 +89,12 @@ class TestRegistry(Base):
     def test_guardian_refuses_to_authorise_escalation(self):
         bad = {**self.base, "permissions": ["admin"]}
         cid = self.cie.reg.register(A.NAME, bad)
-        self.assertIsNone(self.cie.guard.authorize(cid, self.base, bad, {}))
+        self.assertIsNone(self.cie.guard.authorize(cid, self.base, bad, PASSED))
 
     def test_rollback(self):
         v1 = self.cie.reg.production(A.NAME)
         cid = self.cie.reg.register(A.NAME, {**self.base, "lowercase": True})
-        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), {})
+        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), PASSED)
         self.cie.reg.promote(A.NAME, cid, tok, "ok")
         self.assertEqual(self.cie.reg.rollback(A.NAME, "test"), v1)
         self.assertEqual(self.cie.reg.status(cid), "rolled_back")
@@ -115,7 +118,7 @@ class TestGatesAndCanary(Base):
                             "score": 1.0, "latency_ms": 0.1, "error": None} for i in range(300)]
         self.cie.tel.record(A.NAME, v1, "production", rows(9))
         cid = self.cie.reg.register(A.NAME, {**self.base, "alpha": 9.0})
-        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), {})
+        tok = self.cie.guard.authorize(cid, self.base, self.cie.reg.get(cid), PASSED)
         self.cie.reg.promote(A.NAME, cid, tok, "ok")
         self.cie.tel.record(A.NAME, cid, "production", rows(5))  # degraded in production
         self.assertEqual(self.cie.gate.canary_check(A.NAME), "rolled_back")
@@ -189,7 +192,22 @@ class TestGuardianHardening(Base):
 
     def test_authorize_without_base_is_denied(self):
         cid = self.cie.reg.production(A.NAME)
-        self.assertIsNone(self.cie.guard.authorize(cid, None, None, {"bootstrap": True}))
+        self.assertIsNone(self.cie.guard.authorize(cid, None, None, PASSED))
+
+    def test_authorize_needs_an_experiment_gain_and_a_critic_pass(self):
+        cid = self.cie.reg.register(A.NAME, {**self.base, "lowercase": True})
+        cand = self.cie.reg.get(cid)
+        for evidence in (None, {}, {"bootstrap": True},
+                         {**PASSED, "critic": {"passed": False}},
+                         {**PASSED, "critic": {"passed": "yes"}},
+                         {**PASSED, "critic": None},
+                         {**PASSED, "experiment": {"verdict": "no_gain"}},
+                         {"critic": PASSED["critic"]}):
+            with self.subTest(evidence=evidence):
+                self.assertIsNone(self.cie.guard.authorize(cid, self.base, cand, evidence))
+                last = self.cie.store.q("SELECT action FROM audit ORDER BY id DESC LIMIT 1")
+                self.assertEqual(last[0]["action"], "authorize_denied")
+        self.assertIsNotNone(self.cie.guard.authorize(cid, self.base, cand, PASSED))
 
     def test_bootstrap_refused_after_first_promotion(self):
         cid = self.cie.reg.production(A.NAME)
@@ -210,13 +228,13 @@ class TestGuardianHardening(Base):
     def test_token_cannot_be_used_twice(self):
         base_id = self.cie.reg.production(A.NAME)
         cand = dict(A.DEFAULT)
-        tok = self.cie.guard.authorize(base_id, A.DEFAULT, cand, {"test": 1})
+        tok = self.cie.guard.authorize(base_id, A.DEFAULT, cand, PASSED)
         self.assertTrue(self.cie.guard.consume_token(tok, base_id))
         self.assertFalse(self.cie.guard.consume_token(tok, base_id))
 
     def test_legacy_used_token_is_still_refused(self):
         base_id = self.cie.reg.production(A.NAME)
-        tok = self.cie.guard.authorize(base_id, A.DEFAULT, dict(A.DEFAULT), {"test": 2})
+        tok = self.cie.guard.authorize(base_id, A.DEFAULT, dict(A.DEFAULT), PASSED)
         self.cie.guard.audit("guardian", "token_used", {"token": tok})  # pre-upgrade record
         self.assertFalse(self.cie.guard.consume_token(tok, base_id))
 
