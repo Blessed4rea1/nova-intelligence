@@ -4,15 +4,15 @@
 
 Starts the sandbox copy of ALIA, then checks login, CSRF, one chat through
 NovaRuntime, logout, and what NOVA does while ALIA is off and after it returns.
-It needs Ollama running. Your real ALIA database is only read, to check that it
-did not change, so close your real ALIA first.
+It needs Ollama running. Your real ALIA database is never opened: only its size
+and modified time are compared, to check that it did not change. Close your real
+ALIA first.
 
 The password is typed at a hidden prompt. It is never printed, saved or accepted
 as an argument. Exit code: 0 all passed, 1 a check failed, 2 could not run.
 """
 import argparse
 import getpass
-import hashlib
 import json
 import sys
 import time
@@ -41,7 +41,11 @@ def expect(condition, message):
 
 
 def fingerprint(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "absent"
+    """Size and modified time. The file itself is never opened."""
+    if not path.is_file():
+        return "absent"
+    info = path.stat()
+    return info.st_size, info.st_mtime_ns
 
 
 class LiveTest:
