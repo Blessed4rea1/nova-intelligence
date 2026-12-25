@@ -271,6 +271,7 @@ class TestSandboxEnvironment(unittest.TestCase):
             "ALIA_DB_PATH": "C:\\real\\alia_memory.db", "ALIA_SECRET_KEY": "real",
             "ALIA_OWNER_PASSWORD_HASH": "real", "ALIA_TRUSTED_PROXY_HOPS": "1",
             "GROQ_API_KEY": "real", "MISTRAL_API_KEY": "real", "NVIDIA_API_KEY": "real",
+            "ALIA_LOGIN_MAX_ATTEMPTS": "9999", "ALIA_CHAT_RATE_PER_MINUTE": "9999",
         }
         with patch.dict(os.environ, personal, clear=True):
             env = build_sandbox_environment(self.paths, model="local-model")
@@ -290,6 +291,8 @@ class TestSandboxEnvironment(unittest.TestCase):
         self.assertEqual(seen["ALIA_DB_PATH"], str(self.paths.database_path))
         for name in BLANKED_SECRETS:
             self.assertEqual(seen[name], "", name)
+        self.assertEqual(seen["ALIA_LOGIN_MAX_ATTEMPTS"], "5")
+        self.assertEqual(seen["ALIA_CHAT_RATE_PER_MINUTE"], "20")
 
     def test_refuses_to_build_if_a_rule_is_broken(self):
         for name, value in (("ALIA_AI_PROVIDER", "groq"), ("ALIA_EXTRACTION_MODE", "thread"),

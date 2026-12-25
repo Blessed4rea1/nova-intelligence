@@ -30,6 +30,9 @@ from .sandbox import (
 )
 
 
+LAUNCHER = Path(__file__).resolve().with_name("launcher.py")
+
+
 class ALIAProcessError(RuntimeError):
     """Raised when the isolated ALIA process cannot be managed safely."""
 
@@ -226,6 +229,12 @@ class ALIAProcessManager:
             port=self.port,
         )
 
+    def _command(self, script: Path) -> list:
+        """Run an ALIA script through the launcher that locks its settings."""
+        if not LAUNCHER.is_file():
+            raise ALIAProcessError("The sandbox settings lock is missing.")
+        return [str(self.python_executable), str(LAUNCHER), str(script)]
+
     def _password_is_configured(self) -> bool:
         """Inspect the sandbox credentials without creating or changing data."""
         database = self.paths.database_path
@@ -286,7 +295,7 @@ class ALIAProcessManager:
         env = self._environment()
 
         result = subprocess.run(
-            [str(self.python_executable), str(self.setup_script)],
+            self._command(self.setup_script),
             cwd=str(self.paths.alia_root),
             env=env,
             check=False,
@@ -346,10 +355,7 @@ class ALIAProcessManager:
 
         try:
             self.process = subprocess.Popen(
-                [
-                    str(self.python_executable),
-                    str(self.app_script),
-                ],
+                self._command(self.app_script),
                 cwd=str(self.paths.alia_root),
                 env=env,
                 stdin=subprocess.DEVNULL,
