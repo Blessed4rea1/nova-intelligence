@@ -40,6 +40,7 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
 - **Provider permissions can't be downgraded.** Declarations are unioned across the class hierarchy, and any provider with a non-loopback `base_url` needs `llm:cloud`. The router no longer exposes raw provider objects.
+- **ALIA memory commands need their own permission.** With only `alia:chat`, NOVA refuses messages that ALIA would run as memory commands, such as "Remember that…" or "List my memories"; they also need `alia:memory`. This does not hide memories: ALIA may use them when it answers ordinary chat, so give `alia:chat` only to callers who may see them.
 - **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. The ALIA sandbox is **not** a place for untrusted code (see below).
 
 ### What the ALIA sandbox does and doesn't do

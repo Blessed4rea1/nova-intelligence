@@ -11,6 +11,7 @@ from nova_intelligence.alia.client import (
     ALIAClientError,
     ALIAHTTPClient,
     ALIAHTTPError,
+    ALIAMessageLimitError,
     ALIAProtocolError,
     _SameOriginRedirectHandler,
 )
@@ -257,6 +258,19 @@ class TestALIAHTTPClient(unittest.TestCase):
         with self.assertRaises(ValueError):
             ALIAHTTPClient._validate_messages(messages)
 
+    def test_message_limits_match_alia(self):
+        limit = ALIAHTTPClient.MAX_MESSAGE_CHARS
+        self.assertEqual((ALIAHTTPClient.MAX_MESSAGES, limit), (20, 4000))
+        full = [{"role": "user", "content": "x" * limit}] * 20
+        self.assertEqual(len(ALIAHTTPClient._validate_messages(full)), 20)
+
+        too_long = [{"role": "user", "content": "x" * (limit + 1)}]
+        with self.assertRaises(ALIAMessageLimitError):
+            ALIAHTTPClient._validate_messages(too_long)
+
+    def test_default_timeout_outlasts_alias_model_timeout(self):
+        self.assertGreater(self.make_client().timeout, 180)
+
     def test_chat_rejects_oversized_payload_before_network_call(self):
         client = self.make_client()
         client._authenticated = True
@@ -268,7 +282,9 @@ class TestALIAHTTPClient(unittest.TestCase):
             }
         ]
 
-        with patch.object(client, "_request") as request:
+        with patch.object(client, "_request") as request, patch.object(
+            ALIAHTTPClient, "MAX_MESSAGE_CHARS", client.MAX_REQUEST_BYTES
+        ):
             with self.assertRaises(ALIAProtocolError):
                 client.chat(messages)
 
@@ -285,7 +301,9 @@ class TestALIAHTTPClient(unittest.TestCase):
             }
         ]
 
-        with patch.object(client, "_request") as request:
+        with patch.object(client, "_request") as request, patch.object(
+            ALIAHTTPClient, "MAX_MESSAGE_CHARS", client.MAX_REQUEST_BYTES
+        ):
             with self.assertRaises(ALIAProtocolError):
                 client.chat(messages)
 

@@ -43,6 +43,10 @@ class ALIAProtocolError(ALIAClientError):
     """ALIA returned an unexpected or malformed response."""
 
 
+class ALIAMessageLimitError(ValueError):
+    """The conversation is longer than ALIA accepts."""
+
+
 def _origin(url: str) -> tuple[str, str, int]:
     """Return a normalised HTTP origin for redirect comparison."""
 
@@ -137,13 +141,18 @@ class ALIAHTTPClient:
     _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
     MAX_REQUEST_BYTES = 2 * 1024 * 1024
     MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-    MAX_MESSAGES = 100
+    # ALIA's own limits (config.py). It silently drops anything beyond them, so
+    # the client refuses instead.
+    MAX_MESSAGES = 20
+    MAX_MESSAGE_CHARS = 4000
+    # ALIA gives its model 180 seconds. Waiting longer lets its own error arrive.
+    DEFAULT_TIMEOUT = 200.0
 
     def __init__(
         self,
         base_url: str,
         password: str,
-        timeout: float = 30.0,
+        timeout: float = DEFAULT_TIMEOUT,
     ):
         if not isinstance(base_url, str) or not base_url.strip():
             raise ValueError("base_url must be a non-empty string")
@@ -448,7 +457,9 @@ class ALIAHTTPClient:
             raise ValueError("messages must be a non-empty sequence")
 
         if len(messages) > ALIAHTTPClient.MAX_MESSAGES:
-            raise ValueError("Conversation exceeds the permitted message count")
+            raise ALIAMessageLimitError(
+                f"ALIA accepts at most {ALIAHTTPClient.MAX_MESSAGES} messages"
+            )
 
         validated = []
 
@@ -467,6 +478,12 @@ class ALIAHTTPClient:
             if not isinstance(content, str) or not content.strip():
                 raise ValueError(
                     "Every message must have non-empty string content"
+                )
+
+            if len(content) > ALIAHTTPClient.MAX_MESSAGE_CHARS:
+                raise ALIAMessageLimitError(
+                    "ALIA accepts at most "
+                    f"{ALIAHTTPClient.MAX_MESSAGE_CHARS} characters per message"
                 )
 
             validated.append(
