@@ -95,7 +95,7 @@ class TestOutcomes(LogBase):
         run = start.pop("run")
         self.assertEqual(start, {
             "task_id": "t1", "request_id": "r1", "agent": "scripted", "principal": "anfal",
-            "principal_verified": True, "permissions": ["test:run"],
+            "principal_verified": True, "permissions": ["test:run"], "time_limit_s": 60.0,
             "input_bytes": len(json.dumps({"text": SECRET}, separators=(",", ":")))})
         self.assertGreaterEqual(finish.pop("duration_ms"), 0)
         self.assertEqual(finish, {"run": run, "success": True, "error_code": None,

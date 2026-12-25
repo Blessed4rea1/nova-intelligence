@@ -1,11 +1,73 @@
 ﻿"""Deterministic task dispatch for NOVA INTELLIGENCE."""
 
+import threading
 import time
 
 from .authority import ContextAuthority
 from .contracts import ExecutionContext, ExecutionResult, Task
 from .registry import AgentRegistry
 from .task_log import MissingTaskLog, TaskLog
+
+
+# Waiting in short steps keeps Ctrl+C working on Windows, where one long wait
+# can't be interrupted.
+WAIT_STEP_SECONDS = 0.25
+
+
+class _Run:
+    """One agent call in its own thread, which the caller may stop waiting for."""
+
+    def __init__(self, work, on_late):
+        self._work, self._on_late = work, on_late
+        self._lock = threading.Lock()
+        self._done, self._settled = threading.Event(), threading.Event()
+        self._result = self._error = None
+        self.abandoned = False
+        # A daemon thread, so an agent that never returns can't keep NOVA open.
+        self._thread = threading.Thread(target=self._main, daemon=True)
+
+    def _main(self):
+        try:
+            self._result = self._work()
+        except BaseException as exc:  # handed to the caller, see run()
+            self._error = exc
+        with self._lock:
+            self._done.set()
+            abandoned = self.abandoned
+        if abandoned:
+            self._settled.wait()  # the late record follows the timeout's own
+            self._on_late(self._result)
+
+    def run(self, seconds):
+        """Return the result, or None if time ran out and the run was abandoned."""
+        deadline = time.monotonic() + seconds
+        try:
+            try:
+                self._thread.start()
+            except RuntimeError:  # the system has no room for another thread
+                self._done.set()  # so nothing is running
+                raise
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or self._done.wait(min(left, WAIT_STEP_SECONDS)):
+                    break
+        except BaseException:  # Ctrl+C, even during start(): the agent is running
+            self.abandon()
+            raise
+        if self.abandon():
+            return None
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+    def abandon(self):
+        """Stop waiting, unless the agent has already ended."""
+        with self._lock:
+            self.abandoned = not self._done.is_set()
+            return self.abandoned
+
+    def settle(self):
+        self._settled.set()
 
 
 class Orchestrator:
@@ -15,6 +77,11 @@ class Orchestrator:
     it ends, and every refusal is recorded. A task that can't be recorded does
     not run. NovaRuntime always sets a task log and an authority; leaving either
     out here skips that control.
+
+    Each agent has a total time limit, which a task can shorten. When it runs
+    out the caller gets TASK_TIMEOUT at once, and a later answer is discarded.
+    Python can't stop a running thread, so the agent may still be working. Until
+    it ends, new tasks for it are refused with AGENT_BUSY.
     """
 
     def __init__(self, registry, authority=None, task_log=None):
@@ -27,6 +94,8 @@ class Orchestrator:
         self.registry = registry
         self._authority = authority
         self._log = task_log
+        self._overdue = {}  # agent name -> abandoned runs that have not ended
+        self._overdue_lock = threading.Lock()
 
     @staticmethod
     def _failure(task, error_code, error_message, duration_ms=0.0):
@@ -72,19 +141,65 @@ class Orchestrator:
             return self._refuse(task, context, verified, "PERMISSION_DENIED",
                                 "Required permissions were not granted", missing)
 
+        with self._overdue_lock:
+            busy = self._overdue.get(task.agent, 0)
+
+        if busy:
+            return self._refuse(task, context, verified, "AGENT_BUSY",
+                                "The agent is still finishing a task that timed out")
+
+        limit = self.registry.time_limit(task.agent)
+        if task.time_limit is not None:
+            limit = min(limit, task.time_limit)
+
         if self._log is None:
-            return self._run(agent, task, context)
+            return self._run_limited(agent, task, context, limit, None)
 
         try:
-            run = self._log.started(task, context, verified)
+            run = self._log.started(task, context, verified, limit)
         except Exception as exc:
             return self._failure(
                 task, "TASK_LOG_UNAVAILABLE",
                 "The task was not run because it could not be recorded ({})".format(
                     type(exc).__name__))
 
-        result = self._run(agent, task, context)
+        return self._run_limited(agent, task, context, limit, run)
 
+    def _run_limited(self, agent, task, context, limit, run):
+        """Run the agent and record how it ended. run is None without a task log."""
+        def late(result):
+            try:
+                if run is not None and result is not None:
+                    self._log.finished(run, result, late=True)
+            except Exception:
+                pass  # the log may be closed by now, and the timeout is already recorded
+            finally:
+                self._count_overdue(task.agent, -1)
+
+        call = _Run(lambda: self._run(agent, task, context), late)
+        started = time.perf_counter()
+        try:
+            try:
+                result = call.run(limit)
+            except RuntimeError:  # its thread could not start
+                result = self._failure(task, "AGENT_EXECUTION_FAILED",
+                                       "Agent execution failed")
+            if result is None:
+                result = self._failure(
+                    task, "TASK_TIMEOUT",
+                    "The task passed its time limit. The agent may still finish it",
+                    (time.perf_counter() - started) * 1000)
+            return result if run is None else self._record(task, run, result)
+        finally:
+            if call.abandoned:
+                self._count_overdue(task.agent, 1)
+            call.settle()
+
+    def _count_overdue(self, name, change):
+        with self._overdue_lock:
+            self._overdue[name] = self._overdue.get(name, 0) + change
+
+    def _record(self, task, run, result):
         try:
             self._log.finished(run, result)
         except Exception as exc:

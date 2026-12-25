@@ -46,6 +46,20 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - **ALIA memory commands need their own permission.** With only `alia:chat`, NOVA refuses messages that ALIA would run as memory commands, such as "Remember that…" or "List my memories"; they also need `alia:memory`. This does not hide memories: ALIA may use them when it answers ordinary chat, so give `alia:chat` only to callers who may see them.
 - **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. The ALIA sandbox is **not** a place for untrusted code (see below).
 
+### Time limits
+Each agent has a total time limit per task: 150 s for `llm`, 220 s for `alia` and 60 s for any other agent that doesn't set its own. Network timeouts can't do this alone, because they restart whenever a little data arrives.
+
+- **Change an agent's limit** with `NovaRuntime(..., time_limits={"llm": 90})`. If you give a provider a timeout longer than its agent's limit, raise the limit as well.
+- **Ask for less on one task** with `Task(..., time_limit=30)`. Asking for more than the agent's limit has no effect.
+
+| Result code | Meaning |
+|---|---|
+| `TASK_TIMEOUT` | The task passed its total limit |
+| `AGENT_BUSY` | The agent is still finishing a task that timed out, so this one did not run |
+| `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
+
+**A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
+
 ### What the ALIA sandbox does and doesn't do
 It keeps a test copy of ALIA away from your real ALIA **by configuration**:
 - its own database inside NOVA's `.sandbox` folder, never ALIA's real one or `nova_cie.db`
@@ -80,6 +94,7 @@ Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from C
 | `task_started` | Before the agent runs |
 | `task_finished` | When it ends, with its result code, time taken and output size |
 | `task_refused` | The context, agent or permissions were refused, so nothing ran |
+| `task_late` | An agent ended after its task had timed out. Its answer was discarded |
 | `task_interrupted` | Written the next time the log opens, for a task with no recorded finish |
 
 - **No record, no run.** If the start can't be saved, the task does not run (`TASK_LOG_UNAVAILABLE`). `NovaRuntime` without a log runs nothing.

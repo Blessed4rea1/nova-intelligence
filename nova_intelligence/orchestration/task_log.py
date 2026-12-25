@@ -23,6 +23,7 @@ from nova_intelligence.cie.store import AUDIT_SCHEMA, ReadOnlyStore, Store
 ACTOR = "orchestrator"
 STARTED, FINISHED = "task_started", "task_finished"
 REFUSED, INTERRUPTED = "task_refused", "task_interrupted"
+LATE = "task_late"
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,63}")
 
 
@@ -156,14 +157,16 @@ class TaskLog:
             "input_bytes": _size(task.input),
         }
 
-    def started(self, task, context, verified):
+    def started(self, task, context, verified, time_limit):
         """Record a task that is about to run. Returns the id of this run."""
         run = uuid.uuid4().hex  # task ids are chosen by callers and can repeat
-        self._write(STARTED, {"run": run, **self._describe(task, context, verified)})
+        self._write(STARTED, {"run": run, "time_limit_s": time_limit,
+                              **self._describe(task, context, verified)})
         return run
 
-    def finished(self, run, result):
-        self._write(FINISHED, {
+    def finished(self, run, result, late=False):
+        """late: the agent ended after its task had already been given up on."""
+        self._write(LATE if late else FINISHED, {
             "run": run,
             "success": result.success,
             "error_code": result.error_code and _identifier(result.error_code),

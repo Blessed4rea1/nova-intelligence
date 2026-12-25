@@ -4,6 +4,7 @@ from nova_intelligence.providers import (
     ProviderConfigurationError,
     ProviderError,
     ProviderRouter,
+    ProviderTimeoutError,
     validate_messages,
 )
 
@@ -16,6 +17,7 @@ class LLMAgent(Agent):
 
     NAME = "llm"
     REQUIRED_PERMISSIONS = frozenset({"llm:chat"})
+    TIME_LIMIT = 150.0  # above the providers' default timeouts (at most 120)
 
     def __init__(self, router):
         if not isinstance(router, ProviderRouter):
@@ -93,6 +95,14 @@ class LLMAgent(Agent):
                 success=False,
                 error_code="PROVIDER_CONFIGURATION_ERROR",
                 error_message="The requested provider is unavailable",
+            )
+        except ProviderTimeoutError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_TIMEOUT",
+                error_message="The language model did not answer in time",
             )
         except ProviderError:
             return ExecutionResult(
