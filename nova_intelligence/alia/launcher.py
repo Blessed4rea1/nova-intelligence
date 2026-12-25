@@ -39,9 +39,10 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: launcher.py SCRIPT")
     script = os.path.abspath(sys.argv[1])
-    # Look the same to the script as if Python had been started on it directly.
     sys.argv = [script]
-    sys.path[0] = os.path.dirname(script)
+    # NOVA starts this in ALIA's main folder. ALIA's scripts import from there, even
+    # the ones in subfolders, such as alia/security/setup_password.py.
+    sys.path[0] = os.getcwd()
     sys.addaudithook(_guard)  # can't be removed once added
     runpy.run_path(script, run_name="__main__")
 

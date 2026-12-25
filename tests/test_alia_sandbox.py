@@ -271,6 +271,7 @@ class TestSandboxEnvironment(unittest.TestCase):
             "ALIA_DB_PATH": "C:\\real\\alia_memory.db", "ALIA_SECRET_KEY": "real",
             "ALIA_OWNER_PASSWORD_HASH": "real", "ALIA_TRUSTED_PROXY_HOPS": "1",
             "GROQ_API_KEY": "real", "MISTRAL_API_KEY": "real", "NVIDIA_API_KEY": "real",
+            "ALIA_NVIDIA_API_KEY": "real",
             "ALIA_LOGIN_MAX_ATTEMPTS": "9999", "ALIA_CHAT_RATE_PER_MINUTE": "9999",
         }
         with patch.dict(os.environ, personal, clear=True):
