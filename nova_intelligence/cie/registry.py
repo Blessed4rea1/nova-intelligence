@@ -25,6 +25,10 @@ NOT_PROMOTED = frozenset({"rejected_guardian", "rejected_experiment", "rejected_
                           "outranked"})
 
 
+class ApprovalExpired(PermissionError):
+    """The candidate or production changed after Guardian approved the promotion."""
+
+
 class Registry:
     def __init__(self, store, guardian):
         self.s = store
@@ -87,6 +91,12 @@ class Registry:
     def hashes(self, agent):
         return {r["hash"] for r in self.s.q("SELECT hash FROM configs WHERE agent=?", (agent,))}
 
+    def unfinished(self, agent):
+        """Candidates with no decision, left by a cycle that was interrupted."""
+        return [(json.loads(r["body"]), r["note"]) for r in self.s.q(
+            "SELECT body, note FROM configs WHERE agent=? AND status='candidate' ORDER BY version",
+            (agent,))]
+
     def production(self, agent):
         r = self.s.q("SELECT config_id FROM production WHERE agent=? ORDER BY seq DESC LIMIT 1", (agent,))
         return r[0]["config_id"] if r else None
@@ -95,7 +105,11 @@ class Registry:
         return self.s.q("SELECT * FROM production WHERE agent=? ORDER BY seq", (agent,))
 
     def promote(self, agent, cid, token, reason, status="canary"):
-        """Only succeeds with a single-use Guardian token for exactly this config."""
+        """Only succeeds with a single-use Guardian token for exactly this config.
+
+        The token expires if the config stops being a candidate, or if production
+        changes, after the approval.
+        """
         self.g.require_anchor()
         # Spending the token is its own step. If promotion then fails, the token is
         # gone and production is unchanged: a new authorisation is needed.
@@ -104,6 +118,10 @@ class Registry:
             raise PermissionError(f"no valid Guardian authorisation for {cid}")
 
         def switch():
+            # Checked in the same transaction as the change, so neither can move in between.
+            expired = self.g.why_expired(token, cid)
+            if expired:
+                raise ApprovalExpired(f"approval for {cid} has expired: {expired}")
             prev = self.production(agent)
             if prev and self.status(prev) in ("production", "canary"):
                 self._write_status(prev, "superseded")
@@ -111,8 +129,12 @@ class Registry:
             self._write_status(cid, status)
             return {"from": prev}
 
-        self.g.audit("registry", "promote", {"agent": agent, "config": cid, "reason": reason},
-                     switch)
+        try:
+            self.g.audit("registry", "promote", {"agent": agent, "config": cid, "reason": reason},
+                         switch)
+        except ApprovalExpired as e:
+            self.g.audit("registry", "promote_denied", {"config": cid, "reason": str(e)})
+            raise
 
     def confirm_canary(self, agent, evidence):
         """Mark the serving canary as stable. Does not change which config serves."""

@@ -25,10 +25,12 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 
 ## Safety guarantees (enforced and tested)
 - `Registry.promote` raises unless it gets a Guardian token for that exact config. Tokens work once, so a replay is refused.
+- An unused token expires as soon as the config stops being a candidate or production changes, so an old approval can't be used later.
 - Guardian issues that token only if the evidence records an experiment gain and a Critic pass, whoever asks. It trusts the evidence it is given, so this does not stop other Python code in the same process.
 - Candidates can't add keys, remove keys, touch `permissions`/`model`, use forbidden keys (`shell`, `exec`, `tools`, `api_key`…), or go out of bounds.
 - A changed Guardian policy stops CIE until a human runs it with `--accept-policy-change`.
 - The audit log is a SHA-256 hash chain, so `verify` detects edits that do not rebuild the chain. The external anchor below covers edits that do.
+- If a cycle is interrupted, its undecided candidates are tested again in the next cycle, with the same checks as any other.
 - CIE never edits code. It only tunes declared parameters.
 - `Guardian.authorize` refuses requests without a base config to check against. The first deployment goes through `authorize_bootstrap`, which only accepts the declared `DEFAULT`, and only before anything has been promoted.
 - The audit chain head is anchored outside SQLite (`<db>.audit-head`), so rewriting the entire chain inside the database still fails `verify`. CIE will not run, and will not write, unless the anchor matches. See [Audit integrity](#audit-integrity-and-anchor-migration).

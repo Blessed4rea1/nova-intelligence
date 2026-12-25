@@ -171,7 +171,12 @@ class CIE(CIEInspector):
             out["action"] = "no weaknesses found"
             return self._end(out)
         best = None
-        for cfg, why in self.proposer.propose(base, weak, self.k, self.reg.hashes(self.name)):
+        # The Proposer skips every config already registered, so without this a candidate
+        # from an interrupted cycle would never be tested. It gets the same checks as any other.
+        retry = [(cfg, f"retry after interruption: {why}")
+                 for cfg, why in self.reg.unfinished(self.name)[:self.k]]
+        for cfg, why in retry + self.proposer.propose(base, weak, self.k - len(retry),
+                                                      self.reg.hashes(self.name)):
             cid = self.reg.register(self.name, cfg, parent=base_id, note=why)
             pid = self.store.x("INSERT INTO proposals(agent,cycle,base_id,candidate_id,rationale,"
                                "status,at) VALUES(?,?,?,?,?,?,?)",
