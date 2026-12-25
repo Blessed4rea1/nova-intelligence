@@ -32,6 +32,9 @@ from nova_intelligence.cie.integrity import IntegrityError
 from nova_intelligence.cie.migrate import migrate_anchor
 from nova_intelligence.cie.recover import recover_anchor, resolve_staged_anchor
 
+# What Guardian needs to see before it issues a deploy token.
+PASSED = {"experiment": {"verdict": "improved"}, "critic": {"passed": True}}
+
 KILLED = 9
 FIRST = {"acknowledged": True, "operator": "first", "reason": "first attempt"}
 RETRY = {"acknowledged": True, "operator": "second", "reason": "retry"}
@@ -123,7 +126,7 @@ def op_reject(cie):
 
 def op_promote(cie):
     cid, base = candidate(cie), cie.reg.get(cie.baseline_id)
-    token = cie.guard.authorize(cid, base, cie.reg.get(cid), {"t": 1})
+    token = cie.guard.authorize(cid, base, cie.reg.get(cid), PASSED)
     cie.reg.promote(A.NAME, cid, token, "fault test")
 
 
@@ -209,7 +212,7 @@ class FaultBase(unittest.TestCase):
         cie = CIE(cls.template)
         try:
             first = cie.reg.register(A.NAME, {**A.DEFAULT, "lowercase": True})
-            token = cie.guard.authorize(first, A.DEFAULT, cie.reg.get(first), {})
+            token = cie.guard.authorize(first, A.DEFAULT, cie.reg.get(first), PASSED)
             cie.reg.promote(A.NAME, first, token, "template")  # leaves a canary serving
             cie.reg.register(A.NAME, {**A.DEFAULT, "strip_punct": True})  # and a candidate
         finally:

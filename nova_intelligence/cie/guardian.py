@@ -153,14 +153,28 @@ class Guardian:
         return GuardResult(not r, r)
 
     # ---- deployment authorisation -----------------------------------------
+    @staticmethod
+    def check_evidence(evidence):
+        """A promotion needs a recorded experiment gain and a Critic pass."""
+        def part(name):
+            value = evidence.get(name) if isinstance(evidence, dict) else None
+            return value if isinstance(value, dict) else {}
+
+        r = []
+        if part("experiment").get("verdict") != "improved":
+            r.append("evidence shows no improvement in an isolated experiment")
+        if part("critic").get("passed") is not True:
+            r.append("evidence shows no Critic pass")
+        return GuardResult(not r, r)
+
     def authorize(self, config_id, base, cand, evidence):
         if base is None or cand is None:
             self.audit("guardian", "authorize_denied",
                        {"config": config_id, "reasons": ["no base config to check against"]})
             return None
-        g = self.check_config(base, cand)
-        if not g.ok:
-            self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": g.reasons})
+        reasons = self.check_config(base, cand).reasons + self.check_evidence(evidence).reasons
+        if reasons:
+            self.audit("guardian", "authorize_denied", {"config": config_id, "reasons": reasons})
             return None
         return self._issue(config_id, evidence)
 

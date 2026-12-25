@@ -10,6 +10,9 @@ from nova_intelligence.cie.agent import KeywordNBAgent as A
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.cie.integrity import AnchorInvalid, AnchorMissing, StagedEvidence, canon
 
+# What Guardian needs to see before it issues a deploy token.
+PASSED = {"experiment": {"verdict": "improved"}, "critic": {"passed": True}}
+
 
 class TestRegistryBoundary(unittest.TestCase):
     def setUp(self):
@@ -35,7 +38,7 @@ class TestRegistryBoundary(unittest.TestCase):
         return [json.loads(r[3]) for r in self.state()["audit"] if r[2] == action]
 
     def promote(self, cid):
-        token = self.cie.guard.authorize(cid, A.DEFAULT, self.reg.get(cid), {})
+        token = self.cie.guard.authorize(cid, A.DEFAULT, self.reg.get(cid), PASSED)
         self.reg.promote(A.NAME, cid, token, "test")
 
     def assert_refused(self, exc, operation):
@@ -91,7 +94,7 @@ class TestRegistryBoundary(unittest.TestCase):
 
     def test_failed_promotion_leaves_production_unchanged_and_spends_the_token(self):
         token = self.cie.guard.authorize(self.candidate, A.DEFAULT, self.reg.get(self.candidate),
-                                         {})
+                                         PASSED)
         before = self.state()
         real = self.reg._write_status
 
@@ -133,7 +136,7 @@ class TestRegistryBoundary(unittest.TestCase):
     def test_every_change_is_refused_without_a_valid_anchor(self):
         self.promote(self.candidate)
         spare = self.reg.register(A.NAME, {**A.DEFAULT, "alpha": 2.0})
-        token = self.cie.guard.authorize(spare, A.DEFAULT, self.reg.get(spare), {})
+        token = self.cie.guard.authorize(spare, A.DEFAULT, self.reg.get(spare), PASSED)
         with open(self.anchor, "rb") as fh:
             good = fh.read()
         operations = {

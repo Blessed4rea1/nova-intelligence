@@ -25,6 +25,7 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 
 ## Safety guarantees (enforced and tested)
 - `Registry.promote` raises unless it gets a Guardian token for that exact config. Tokens work once, so a replay is refused.
+- Guardian issues that token only if the evidence records an experiment gain and a Critic pass, whoever asks. It trusts the evidence it is given, so this does not stop other Python code in the same process.
 - Candidates can't add keys, remove keys, touch `permissions`/`model`, use forbidden keys (`shell`, `exec`, `tools`, `api_key`…), or go out of bounds.
 - A changed Guardian policy stops CIE until a human runs it with `--accept-policy-change`.
 - The audit log is a SHA-256 hash chain, so `verify` detects edits that do not rebuild the chain. The external anchor below covers edits that do.
