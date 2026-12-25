@@ -282,7 +282,7 @@ class TestEstablishedDatabase(EstablishedBase):
     def test_failed_anchor_staging_does_not_commit_the_record(self):
         cie = CIE(self.db)
         try:
-            with self.unchanged(), mock.patch("nova_intelligence.cie.guardian.stage_anchor",
+            with self.unchanged(), mock.patch("nova_intelligence.cie.audit_log.stage_anchor",
                                               side_effect=OSError("disk full")):
                 with self.assertRaises(OSError):
                     cie.guard.audit("a", "b", {})
@@ -593,7 +593,7 @@ class TestInterruptedWriteRecovery(EstablishedBase):
         cie = CIE(self.db)
         try:
             before = len(self.rows("SELECT id FROM audit"))
-            with mock.patch("nova_intelligence.cie.guardian.replace_anchor", side_effect=error):
+            with mock.patch("nova_intelligence.cie.audit_log.replace_anchor", side_effect=error):
                 with self.assertRaises((AnchorInvalid, KeyboardInterrupt)) as caught:
                     cie.guard.audit("cie", "note", {"x": 1})
             self.assertEqual(len(self.rows("SELECT id FROM audit")), before + 1)
@@ -831,7 +831,7 @@ class TestStagedEvidence(EstablishedBase):
             raise sqlite3.OperationalError("disk I/O error")
 
         try:
-            with mock.patch("nova_intelligence.cie.guardian.stage_anchor",
+            with mock.patch("nova_intelligence.cie.audit_log.stage_anchor",
                             side_effect=staged_then_failed):
                 with self.assertRaises(sqlite3.OperationalError):
                     cie.guard.audit("cie", "lost", {"x": 1})
@@ -891,7 +891,7 @@ class TestStagedEvidence(EstablishedBase):
 
         try:
             before = self.rows("SELECT * FROM audit")
-            with mock.patch("nova_intelligence.cie.guardian.stage_anchor", side_effect=racing):
+            with mock.patch("nova_intelligence.cie.audit_log.stage_anchor", side_effect=racing):
                 with self.assertRaises(FileExistsError):
                     cie.guard.audit("a", "b", {})
         finally:
@@ -1005,7 +1005,7 @@ class TestStagedEvidence(EstablishedBase):
             real(path, head)
             raise KeyboardInterrupt
 
-        with mock.patch("nova_intelligence.cie.guardian.stage_anchor", side_effect=crash):
+        with mock.patch("nova_intelligence.cie.audit_log.stage_anchor", side_effect=crash):
             with self.assertRaises(KeyboardInterrupt):
                 CIE(self.db)
         self.assert_refused(StagedEvidence)
