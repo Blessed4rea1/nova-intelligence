@@ -167,6 +167,64 @@ class TestALIAAgent(unittest.TestCase):
         self.assertEqual(result.error_code, "INVALID_TASK_INPUT")
         self.assertEqual(self.client.calls, [])
 
+    def test_memory_commands_need_their_own_permission(self):
+        commands = (
+            "Remember that I like tea",
+            "  REMEMBER THAT I like tea",
+            "List my memories",
+            "What do you remember??",
+            "Update memory 7: new text",
+            "update memory #7 to new text",
+            "Forget my memories",
+        )
+        allowed = ExecutionContext(
+            request_id="request-memory",
+            principal="test-user",
+            permissions={"alia:chat", "alia:memory"},
+            metadata={},
+        )
+        for text in commands:
+            with self.subTest(text=text):
+                task = self.make_task([{"role": "user", "content": text}])
+                self.client.calls.clear()
+
+                denied = self.orchestrator.execute(task, self.context)
+                self.assertEqual(denied.error_code, "PERMISSION_DENIED")
+                self.assertIn("alia:memory", denied.error_message)
+                self.assertEqual(self.client.calls, [])
+
+                self.assertTrue(self.orchestrator.execute(task, allowed).success)
+                self.assertEqual(len(self.client.calls), 1)
+
+    def test_ordinary_messages_are_not_memory_commands(self):
+        for messages in (
+            [{"role": "user", "content": "Do you remember that film?"}],
+            [{"role": "user", "content": "How does computer memory work?"}],
+            # ALIA only acts on the last message.
+            [
+                {"role": "user", "content": "Remember that I like tea"},
+                {"role": "user", "content": "Hello"},
+            ],
+        ):
+            with self.subTest(messages=messages):
+                result = self.orchestrator.execute(
+                    self.make_task(messages), self.context
+                )
+                self.assertTrue(result.success)
+
+    def test_message_limit_is_explained(self):
+        for messages, words in (
+            ([{"role": "user", "content": "Hi"}] * 21, "20 messages"),
+            ([{"role": "user", "content": "x" * 4001}], "4000 characters"),
+        ):
+            with self.subTest(words=words):
+                result = self.orchestrator.execute(
+                    self.make_task(messages), self.context
+                )
+                self.assertEqual(result.error_code, "INVALID_TASK_INPUT")
+                self.assertIn(words, result.error_message)
+        self.assertEqual(self.client.calls, [])
+
     def test_authentication_error_is_sanitised(self):
         self.client.error = ALIAAuthenticationError(
             "Sensitive authentication detail"
