@@ -162,13 +162,21 @@ class TestRegistryBoundary(unittest.TestCase):
                 with open(self.anchor, "wb") as fh:
                     fh.write(good)
 
+    def test_outranked_is_only_for_candidates(self):
+        self.reg.set_status(self.candidate, "outranked", detail={"outranked_by": "x"})
+        event = self.events("outranked")[0]
+        self.assertEqual((event["config"], event["from"], event["outranked_by"]),
+                         (self.candidate, "candidate", "x"))
+        self.assert_refused(PermissionError, lambda: self.reg.set_status(self.v1, "outranked"))
+        self.assertEqual(self.reg.production(A.NAME), self.v1)
+
     def test_a_cycle_records_every_config_change(self):
         self.cie.run(3)
         registered = {e["config"] for e in self.events("config_registered")}
         self.assertEqual(registered, {r[0] for r in self.state()["configs"]})
-        rejected = {r[0] for r in self.state()["configs"] if r[6].startswith("rejected")}
+        rejected = {r[0] for r in self.state()["configs"] if r[6].startswith("rejected") or r[6] == "outranked"}
         recorded = {e["config"] for a in ("rejected_experiment", "rejected_gate",
-                                          "rejected_guardian", "deploy_blocked")
+                                          "rejected_guardian", "deploy_blocked", "outranked")
                     for e in self.events(a)}
         self.assertTrue(rejected)
         self.assertEqual(rejected, recorded)
