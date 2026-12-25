@@ -12,6 +12,7 @@ from nova_intelligence.orchestration import (
     ExecutionResult,
     RegistrySealedError,
     Task,
+    TaskLog,
 )
 from nova_intelligence.providers import ChatProvider, ProviderRouter
 
@@ -80,7 +81,9 @@ class NovaRuntimeTests(unittest.TestCase):
 
     def test_runtime_executes_llm_task(self):
         authority = ContextAuthority({"local-user": {"llm:chat"}})
-        runtime = NovaRuntime(self.router, authority=authority)
+        log = TaskLog(":memory:")
+        self.addCleanup(log.close)
+        runtime = NovaRuntime(self.router, authority=authority, task_log=log)
         task = Task(
             "runtime-task-1",
             "llm",
@@ -135,7 +138,9 @@ class RuntimeSecurityBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.router = ProviderRouter({"ollama": FakeProvider()}, default_provider="ollama")
         self.authority = ContextAuthority({"anfal": {"llm:chat"}, "guest": set()})
-        self.runtime = NovaRuntime(self.router, authority=self.authority)
+        log = TaskLog(":memory:")
+        self.addCleanup(log.close)
+        self.runtime = NovaRuntime(self.router, authority=self.authority, task_log=log)
         self.task = Task(
             "t1", "llm", {"messages": [{"role": "user", "content": "hi"}]}, {}
         )

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from nova_intelligence import NovaRuntime
-from nova_intelligence.orchestration import ContextAuthority, Task
+from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 
 from .client import ALIAAuthenticationError, ALIAHTTPClient
@@ -49,6 +49,7 @@ class LiveTest:
         self.manager, self.password = manager, password
         self.url = "http://127.0.0.1:{}".format(manager.port)
         self.authority = ContextAuthority({"tester": ["alia:chat"], "stranger": []})
+        self.task_log = TaskLog(":memory:")  # these tasks are not kept
         self.client = self.old_session = None
         paths = manager.paths
         self.protected = [paths.production_database_path, paths.nova_root / "nova_cie.db"]
@@ -59,7 +60,8 @@ class LiveTest:
 
     def ask(self, client, principal="tester"):
         router = ProviderRouter({"ollama": OllamaProvider(DEFAULT_MODEL)})
-        runtime = NovaRuntime(router, alia_client=client, authority=self.authority)
+        runtime = NovaRuntime(router, alia_client=client, authority=self.authority,
+                              task_log=self.task_log)
         return runtime.execute(Task("live", "alia", {"messages": QUESTION}, {}),
                                self.authority.issue(principal))
 

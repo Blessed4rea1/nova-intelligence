@@ -8,6 +8,10 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import quote
 
+AUDIT_SCHEMA = """CREATE TABLE IF NOT EXISTS audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, payload TEXT,
+  prev_hash TEXT, hash TEXT, at REAL);
+"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS configs(
   id TEXT PRIMARY KEY, agent TEXT, version INTEGER, parent TEXT,
@@ -26,10 +30,7 @@ CREATE TABLE IF NOT EXISTS experiments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER, baseline_id TEXT,
   candidate_id TEXT, split TEXT, baseline_metrics TEXT, candidate_metrics TEXT,
   delta REAL, verdict TEXT, at REAL);
-CREATE TABLE IF NOT EXISTS audit(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, payload TEXT,
-  prev_hash TEXT, hash TEXT, at REAL);
-CREATE TABLE IF NOT EXISTS used_tokens(
+""" + AUDIT_SCHEMA + """CREATE TABLE IF NOT EXISTS used_tokens(
   token TEXT PRIMARY KEY, at REAL);
 """
 TABLES = frozenset(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
@@ -44,12 +45,15 @@ def sha(text):
 
 
 class Store:
-    def __init__(self, path):
+    SCHEMA = SCHEMA
+
+    def __init__(self, path, any_thread=False):
+        """any_thread: the caller makes sure only one thread uses it at a time."""
         self.path = path
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, check_same_thread=not any_thread)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA synchronous=EXTRA")
-        self.db.executescript(SCHEMA)
+        self.db.executescript(self.SCHEMA)
 
     def x(self, sql, args=()):
         with self.db:  # commits, or rolls back if the statement fails

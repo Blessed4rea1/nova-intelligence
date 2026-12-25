@@ -7,6 +7,7 @@ from .contracts import ExecutionContext, ExecutionResult, Task
 from .llm_agent import LLMAgent
 from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
+from .task_log import TaskLog, TaskLogUnavailable
 
 __all__ = [
     "Agent",
@@ -20,4 +21,6 @@ __all__ = [
     "AgentRegistry",
     "Orchestrator",
     "LLMAgent",
+    "TaskLog",
+    "TaskLogUnavailable",
 ]
