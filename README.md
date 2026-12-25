@@ -18,7 +18,8 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 | Isolated experiments | `improve.ExperimentRunner` (deep-copied configs, `env=experiment`, no Registry handle) |
 | Experiment tracking | `proposals` + `experiments` tables |
 | Independent Critic | `improve.Critic` (own RNG, **fresh held-out data every review**, paired bootstrap CI, zero golden regressions, latency check) |
-| Guardian security | `guardian.py` (schema allowlist, bounds, immutable `permissions`/`model`, forbidden keys, no escalation, hash-chained audit log, policy pin) |
+| Guardian security | `guardian.py` (schema allowlist, bounds, immutable `permissions`/`model`, forbidden keys, no escalation, policy pin) |
+| Audit log | `audit_log.py` (SQLite hash chain with an external anchor; Guardian builds on it, and it works without CIE) |
 | Deployment gates | `engine.DeploymentGate.deploy` (Guardian ∧ experiment ∧ Critic → single-use token) |
 | Rollback | automatic canary rollback + `rollback` CLI |
 | Baseline benchmark | `CIE.report()` on a fixed split never seen by Proposer, experiments or Critic |

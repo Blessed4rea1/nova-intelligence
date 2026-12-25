@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if __name__ == "__main__":
     sys.path.insert(0, ROOT)
 
-from nova_intelligence.cie import durable, guardian, integrity
+from nova_intelligence.cie import audit_log, durable, integrity
 from nova_intelligence.cie import store as store_module
 from nova_intelligence.cie.agent import KeywordNBAgent as A
 from nova_intelligence.cie.engine import CIE, CIEInspector
@@ -235,7 +235,7 @@ class FaultBase(unittest.TestCase):
     def before_recover(self):
         cie = CIE(self.db)
         try:
-            with mock.patch.object(guardian, "replace_anchor", side_effect=OSError("locked")):
+            with mock.patch.object(audit_log, "replace_anchor", side_effect=OSError("locked")):
                 with self.assertRaises(IntegrityError):
                     cie.guard.audit("cie", "interrupted", {})
         finally:
