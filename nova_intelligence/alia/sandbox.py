@@ -32,6 +32,7 @@ BLANKED_SECRETS = (
     "GROQ_API_KEY",
     "MISTRAL_API_KEY",
     "NVIDIA_API_KEY",
+    "ALIA_NVIDIA_API_KEY",
     "ALIA_OWNER_PASSWORD_HASH",
 )
 
@@ -283,6 +284,7 @@ def build_sandbox_environment(
     env.update({
         "PYTHONNOUSERSITE": "1",
         "PYTHONUTF8": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",  # leave ALIA's own folder untouched
         "ALIA_DB_PATH": str(paths.database_path),
         "ALIA_PORT": str(port),
         "ALIA_ALLOWED_HOSTS": "127.0.0.1,localhost,::1",

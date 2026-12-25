@@ -90,6 +90,22 @@ class TestLauncher(unittest.TestCase):
         self.assertEqual((direct.returncode, locked.returncode), (3, 3), locked.stderr)
         self.assertEqual(json.loads(locked.stdout), json.loads(direct.stdout))
 
+    def test_script_in_a_subfolder_can_import_alia(self):
+        """ALIA's password setup is run by path but imports from the main folder."""
+        folder = self.alia / "alia" / "security"
+        folder.mkdir(parents=True)
+        for package in (self.alia / "alia", folder):
+            (package / "__init__.py").write_text("", encoding="utf-8")
+        (self.alia / "config.py").write_text("NAME = 'main folder'", encoding="utf-8")
+        (folder / "auth.py").write_text("import config\nNAME = config.NAME", encoding="utf-8")
+        script = folder / "setup_password.py"
+        script.write_text("from alia.security.auth import NAME\nprint(NAME)", encoding="utf-8")
+        before = sorted(self.alia.rglob("*"))
+        done = subprocess.run([sys.executable, str(LAUNCHER), str(script)], cwd=str(self.alia),
+                              env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "main folder"), done.stderr)
+        self.assertEqual(sorted(self.alia.rglob("*")), before)  # no __pycache__ left behind
+
     def test_nova_modules_are_not_importable_by_accident(self):
         """NOVA's own folder must not shadow or leak into ALIA's imports."""
         done = self.run_script("import sys\nprint(any('nova_intelligence' in p for p in sys.path))")
