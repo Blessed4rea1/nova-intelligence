@@ -12,6 +12,8 @@ from nova_intelligence.orchestration import (
     LLMAgent,
     Orchestrator,
     Task,
+    TaskCritic,
+    TaskGuardian,
     TaskLog,
 )
 from nova_intelligence.orchestration.specialists import SPECIALISTS
@@ -29,6 +31,9 @@ class NovaRuntime:
     Every task must carry a context issued by ``authority``. Permissions
     come from the authority's policy, never from the caller. Without an
     authority the runtime uses an empty policy and denies everything.
+
+    Guardian checks every task before it runs, and Critic labels every answer.
+    Neither can be switched off here.
 
     Every task is recorded in ``task_log``, which the caller opens and closes.
     Without one, no task runs.
@@ -84,7 +89,8 @@ class NovaRuntime:
         registry.seal()
         self._registry = registry
         self._orchestrator = Orchestrator(
-            registry, authority, task_log, [workflow() for workflow in WORKFLOWS])
+            registry, authority, task_log, [workflow() for workflow in WORKFLOWS],
+            TaskGuardian(), TaskCritic())
 
     @property
     def registry(self) -> AgentRegistry:

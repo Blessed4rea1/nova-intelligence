@@ -8,6 +8,7 @@ end early. If a step fails, the orchestrator ends the workflow.
 """
 
 from .specialists import code_blocks, verdict_of
+from .task_critic import FAILED, UNPROVEN, check_code, status_of
 
 
 class UnusableAnswer(Exception):
@@ -26,9 +27,10 @@ class Workflow:
 class ReviewedCode(Workflow):
     """Coder answers, Reviewer comments, and Coder revises if a problem is reported.
 
-    The review is advice, so the Coder's first answer always stands. A revision is
-    returned beside it as a suggestion and never replaces it: with a small model,
-    mistaken reviews turned correct code into wrong code.
+    The review is advice. By itself it can only add a suggestion beside the Coder's
+    first answer, because with a small model mistaken reviews turned correct code
+    into wrong code. A revision replaces the first answer only if Critic's checks
+    prove that answer faulty and find nothing wrong with the revision.
     """
 
     NAME = "reviewed-code"
@@ -51,19 +53,29 @@ class ReviewedCode(Workflow):
         # None if the model didn't answer in the form asked for.
         verdict = verdict_of(review)
 
-        suggestion = None
-        if verdict == "PROBLEM":
+        checks = check_code(task_input, answer)
+        faulty = status_of(checks) == FAILED
+        comment = review
+        if faulty:  # what code proved comes before what a model thinks
+            comment = "\n".join("Automatic check failed: it should be true that the code "
+                                + c["check"] + (" ({})".format(c["detail"]) if c["detail"] else "")
+                                for c in checks if not c["passed"]) + "\n" + review
+
+        suggestion = replaced = None
+        if faulty or verdict == "PROBLEM":
             revision = (yield "coder", {
                 "request": request + "\n\nThe material is a draft of this code and a "
                            "reviewer's comment on it. The reviewer may be wrong. Fix only "
                            "real mistakes and return the complete code.",
-                "material": "DRAFT:\n{}\nREVIEW:\n{}".format(code[0], review),
+                "material": "DRAFT:\n{}\nREVIEW:\n{}".format(code[0], comment),
                 **provider})["response"]
             fixed = code_blocks(revision)
-            if len(fixed) == 1 and fixed[0].strip():
+            if faulty and status_of(check_code(task_input, revision)) == UNPROVEN:
+                answer, replaced = revision, answer
+            elif len(fixed) == 1 and fixed[0].strip():
                 suggestion = revision
         return {"response": answer, "review": review, "verdict": verdict,
-                "suggestion": suggestion}
+                "suggestion": suggestion, "replaced": replaced}
 
 
 WORKFLOWS = (ReviewedCode,)

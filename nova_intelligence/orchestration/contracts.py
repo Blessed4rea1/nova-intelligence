@@ -137,7 +137,11 @@ class ExecutionContext:
 
 @dataclass(frozen=True)
 class ExecutionResult:
-    """Standard result returned by an orchestration agent."""
+    """Standard result returned by an orchestration agent.
+
+    ``critic`` says what code could prove about a successful answer. Only the
+    orchestrator sets it. Anything an agent puts there is dropped.
+    """
 
     task_id: str
     agent: str
@@ -146,6 +150,7 @@ class ExecutionResult:
     error_code: Optional[str] = None
     error_message: Optional[str] = None
     duration_ms: float = 0.0
+    critic: Optional[Mapping[str, Any]] = None
 
     def __post_init__(self):
         _require_text(self.task_id, "task_id")
@@ -179,3 +184,4 @@ class ExecutionResult:
             )
 
         object.__setattr__(self, "output", _freeze(self.output))
+        object.__setattr__(self, "critic", _freeze(self.critic))
