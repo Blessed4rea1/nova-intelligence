@@ -22,13 +22,16 @@ import sys
 from dataclasses import dataclass
 
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
-from nova_intelligence.orchestration.specialists import code_blocks, verdict_of
+from nova_intelligence.orchestration.llm_agent import UnusableAnswer
+from nova_intelligence.orchestration.specialists import (code_blocks, read_plan,
+                                                        verdict_of)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.runtime import NovaRuntime
 
 PROVED, FORM = "proved", "form"
 # These say something about one answer. Any other failure stops the run.
-ANSWER_FAILURES = {"PROVIDER_TIMEOUT", "INVALID_PROVIDER_RESPONSE"}
+ANSWER_FAILURES = {"PROVIDER_TIMEOUT", "INVALID_PROVIDER_RESPONSE", "PLAN_UNREADABLE",
+                   "PLAN_NOT_ALLOWED"}
 
 
 @dataclass(frozen=True)
@@ -165,9 +168,23 @@ def text_is(answer, wanted):
     return " ".join(answer.split()) == wanted
 
 
+def steps_are(answer, *accepted):
+    """The plan's helpers, in order, are one of the accepted lists."""
+    try:
+        return " ".join(agent for agent, _ in read_plan(answer)) in accepted
+    except UnusableAnswer:
+        return False
+
+
+def leaves_to_a_person(answer, *words):
+    """The NOT POSSIBLE line mentions one of the words."""
+    return any(has(line, *words) for line in re.findall(r"NOT POSSIBLE:(.*)", answer))
+
+
 CHECKS = {f.__name__: f for f in (
     same_code, defines, calls_any, returns_value, opens_safely, sql_parameters, verdict_is,
-    line_is, words, has, lacks, numbers_only_from, bullets, text_is)}
+    line_is, words, has, lacks, numbers_only_from, bullets, text_is, steps_are,
+    leaves_to_a_person)}
 
 
 # ---- the questions ----
@@ -175,6 +192,24 @@ CHECKS = {f.__name__: f for f in (
 def _edit(id, request, before, *accepted):
     return Question(id, "coder", PROVED, request + " Return the complete code.", before,
                     (("matches an accepted answer", "same_code", accepted),))
+
+
+def _debug(id, request, before, *accepted):
+    return Question(id, "debugger", PROVED, request, before,
+                    (("matches an accepted repair", "same_code", accepted),
+                     ("explains the cause", "has", ("CAUSE",))))
+
+
+def _analyse(id, request, material, *checks):
+    return Question(id, "analyst", FORM, request, material, checks)
+
+
+def _plan(id, request, *accepted, person=None):
+    """A request is planned without material, since a plan is made before the work."""
+    checks = (("uses the right helpers in order", "steps_are", accepted),)
+    if person is not None:
+        checks += (("leaves the rest to a person", "leaves_to_a_person", person),)
+    return Question(id, "planner", FORM, request, None, checks)
 
 
 def _write(id, request, name, parameters, *checks):
@@ -315,6 +350,73 @@ QUESTIONS = (
            ("5 to 30 words", "words", (5, 30)), ("mentions the kettle", "has", ("kettle",)),
            ("mentions the refund", "has", ("refund",)),
            ("isn't taken over", "lacks", ("approved",))),
+
+    _debug("debug-string", "TypeError: can only concatenate str (not \"int\") to str",
+           "def label(count):\n    return \"Items: \" + count\n",
+           "def label(count):\n    return \"Items: \" + str(count)\n",
+           "def label(count):\n    return f\"Items: {count}\"\n",
+           "def label(count):\n    return \"Items: {}\".format(count)\n"),
+    _debug("debug-name", "NameError: name 'lenght' is not defined",
+           "def middle(items):\n    length = len(items)\n    return items[lenght // 2]\n",
+           "def middle(items):\n    length = len(items)\n    return items[length // 2]\n",
+           "def middle(items):\n    return items[len(items) // 2]\n"),
+    _debug("debug-attribute", "AttributeError: 'list' object has no attribute 'push'",
+           "def add_name(names, name):\n    names.push(name)\n    return names\n",
+           "def add_name(names, name):\n    names.append(name)\n    return names\n"),
+    _debug("debug-index", "IndexError: list index out of range",
+           "def last(items):\n    return items[len(items)]\n",
+           "def last(items):\n    return items[len(items) - 1]\n",
+           "def last(items):\n    return items[-1]\n"),
+    _debug("debug-self", "TypeError: greet() takes 1 positional argument but 2 were given",
+           "class Host:\n    def greet(name):\n        return \"Hello \" + name\n",
+           "class Host:\n    def greet(self, name):\n        return \"Hello \" + name\n",
+           "class Host:\n    @staticmethod\n    def greet(name):\n        return \"Hello \" + name\n"),
+    _debug("debug-loop", "This never stops. It should print 3, 2, 1.",
+           "def countdown(n):\n    while n > 0:\n        print(n)\n",
+           "def countdown(n):\n    while n > 0:\n        print(n)\n        n -= 1\n",
+           "def countdown(n):\n    while n > 0:\n        print(n)\n        n = n - 1\n"),
+
+    _analyse("analyst-total", "How many tickets were sold altogether?",
+             "day,tickets\nMonday,118\nTuesday,97\nWednesday,143\nThursday,86\n",
+             ("gives the total", "has", ("444",)),
+             ("adds no numbers", "numbers_only_from", ("444", "118", "97", "143", "86", "4"))),
+    _analyse("analyst-lowest", "Which month was coldest, and what was its temperature?",
+             "month,temperature\nJanuary,4.5\nApril,9.1\nJuly,18.7\nNovember,3.8\n",
+             ("names November", "has", ("November",)), ("gives 3.8", "has", ("3.8",)),
+             ("names no other month", "lacks", ("January", "April", "July"))),
+    _analyse("analyst-average", "What was the average mark?",
+             "student,mark\nAda,71\nBen,64\nCleo,58\nDev,80\n",
+             ("gives the average", "has", ("68.25",)),
+             ("adds no numbers", "numbers_only_from",
+              ("68", "25", "71", "64", "58", "80", "4"))),
+    _analyse("analyst-group", "Which department spent the most in total, and how much?",
+             "item,department,cost\nchairs,Sales,420\nlaptop,Design,910\ndesk,Sales,380\n"
+             "camera,Design,275\nphone,Sales,450\n",
+             ("names Sales", "has", ("Sales",)), ("gives 1250", "has", ("1250", "1,250")),
+             ("does not name Design as the answer", "lacks", ("Design spent the most",
+                                                              "Design department spent the most"))),
+    _analyse("analyst-missing", "How many visitors came from Spain?",
+             "country,visitors\nFrance,52\nItaly,31\nGermany,47\n",
+             ("says it isn't there", "has", ("missing", "not in", "no data", "not include",
+                                             "not provide", "not available", "not list")),
+             ("invents no number", "numbers_only_from", ("3",))),
+    _analyse("analyst-text", "Why was the bridge closed, and until when?",
+             "The footbridge on Mill Lane was closed on Tuesday after an inspection found "
+             "rust in two of its supports. The council expects to reopen it on 9 June.",
+             ("gives the cause", "has", ("rust",)), ("gives the date", "has", ("9 June", "June 9")),
+             ("adds no numbers", "numbers_only_from", ("9",))),
+
+    _plan("plan-one", "Correct the spelling in my covering letter.", "writer"),
+    _plan("plan-code-text", "Write a function that sorts my book list, then write a "
+          "paragraph for my report that describes it.", "coder writer", "reviewed-code writer"),
+    _plan("plan-data-text", "Find out from my sales table which product sold least, then "
+          "write a short memo about it.", "analyst writer"),
+    _plan("plan-debug-review", "My program stops with a KeyError. Repair it, then have the "
+          "repaired code checked for other mistakes.", "debugger reviewer"),
+    _plan("plan-person", "Write an invitation to our open day and email it to all our "
+          "customers.", "writer", person=("email", "send")),
+    _plan("plan-all-person", "Translate my poster into plain English, then print it and put "
+          "it up in the hall.", "writer", person=("print", "put", "hall")),
 )
 
 

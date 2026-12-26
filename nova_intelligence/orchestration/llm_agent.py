@@ -16,6 +16,14 @@ class InputTooLong(ValueError):
     """The task input is valid but too long for the model."""
 
 
+class UnusableAnswer(Exception):
+    """The model answered, but the agent's rules don't allow the answer."""
+
+    def __init__(self, error_code, error_message):
+        super().__init__(error_message)
+        self.error_code, self.error_message = error_code, error_message
+
+
 class LLMAgent(Agent):
     """Executes validated chat tasks through an explicitly configured router."""
 
@@ -32,6 +40,10 @@ class LLMAgent(Agent):
     def build_messages(self, task_input):
         """Return the conversation to send. Raise ValueError if the input is invalid."""
         return task_input.get("messages")
+
+    def read_answer(self, response):
+        """Return extra output taken from the answer. Raise UnusableAnswer to refuse it."""
+        return {}
 
     def execute(self, task, context):
         if not isinstance(task, Task):
@@ -138,6 +150,17 @@ class LLMAgent(Agent):
                 error_message="The provider returned an invalid response",
             )
 
+        try:
+            extra = self.read_answer(response)
+        except UnusableAnswer as exc:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code=exc.error_code,
+                error_message=exc.error_message,
+            )
+
         return ExecutionResult(
             task_id=task.task_id,
             agent=self.NAME,
@@ -145,6 +168,7 @@ class LLMAgent(Agent):
             output={
                 "response": response,
                 "provider": selected_provider,
+                **extra,
             },
         )
 

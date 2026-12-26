@@ -7,7 +7,8 @@ from .contracts import ExecutionContext, ExecutionResult, Task
 from .llm_agent import LLMAgent
 from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
-from .specialists import CoderAgent, ReviewerAgent, WriterAgent
+from .specialists import (AnalystAgent, CoderAgent, DebuggerAgent, PlannerAgent,
+                          ReviewerAgent, WriterAgent)
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
 from .task_log import TaskLog, TaskLogUnavailable
@@ -28,6 +29,9 @@ __all__ = [
     "CoderAgent",
     "ReviewerAgent",
     "WriterAgent",
+    "DebuggerAgent",
+    "AnalystAgent",
+    "PlannerAgent",
     "TaskCritic",
     "TaskGuardian",
     "TaskLog",

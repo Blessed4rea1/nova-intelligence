@@ -17,6 +17,9 @@ from nova_intelligence.orchestration import (
 from nova_intelligence.providers import ChatProvider, ProviderRouter
 
 
+AGENTS = ("analyst", "coder", "debugger", "llm", "planner", "reviewer", "writer")
+
+
 class FakeProvider(ChatProvider):
     REQUIRED_PERMISSIONS = frozenset()
     def __init__(self, response="local response"):
@@ -48,7 +51,7 @@ class NovaRuntimeTests(unittest.TestCase):
     def test_runtime_registers_llm_agent_by_default(self):
         runtime = NovaRuntime(self.router)
 
-        self.assertEqual(runtime.agent_names, ("coder", "llm", "reviewer", "writer"))
+        self.assertEqual(runtime.agent_names, AGENTS)
         self.assertTrue(runtime.registry.contains("llm"))
         self.assertFalse(runtime.registry.contains("alia"))
 
@@ -57,7 +60,7 @@ class NovaRuntimeTests(unittest.TestCase):
         runtime = NovaRuntime(self.router, alia_client=client)
 
         self.assertEqual(runtime.agent_names,
-                         ("alia", "coder", "llm", "reviewer", "writer"))
+                         ("alia",) + AGENTS)
         self.assertTrue(runtime.registry.contains("alia"))
         self.assertIs(runtime.registry.resolve("alia").client, client)
         client.close()
