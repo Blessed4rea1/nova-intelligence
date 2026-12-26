@@ -22,6 +22,7 @@ import sys
 from dataclasses import dataclass
 
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
+from nova_intelligence.orchestration.specialists import code_blocks, verdict_of
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.runtime import NovaRuntime
 
@@ -44,7 +45,7 @@ class Question:
 
 def code_of(answer):
     """The code in an answer: its only code block, or all of it if it has none."""
-    blocks = re.findall(r"^```[^\n]*\n(.*?)^```", answer, re.S | re.M)
+    blocks = code_blocks(answer)
     if len(blocks) > 1:
         return None
     return blocks[0] if blocks else answer
@@ -131,9 +132,7 @@ def sql_parameters(answer):
 
 
 def verdict_is(answer, wanted):
-    # The verdict must stand alone, so a copied "OK or PROBLEM" doesn't count.
-    found = re.findall(r"VERDICT\W+(OK|PROBLEM)[ .*]*$", answer, re.M)
-    return found == [wanted] and answer.count("VERDICT") == 1
+    return verdict_of(answer) == wanted
 
 
 def line_is(answer, *accepted):

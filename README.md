@@ -100,7 +100,19 @@ Each one has a single job, fixed instructions and its own permission. All use th
 - **At most 4,000 bytes** of request and material together, about 100 lines of code. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
 - **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
-- They don't pass work to each other, use tools or change files.
+- They don't call each other, use tools or change files. Only the orchestrator passes work on, in a workflow.
+
+### Workflows
+A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task("t3", "reviewed-code", {"request": "...", "material": code}, {})`.
+
+`reviewed-code` runs `coder`, then `reviewer`, then `coder` again only if the review reports a problem. **The review is advice and approves nothing.** The Coder's first answer always stands as the `response`. The output also holds the `review`, its `verdict` (`OK`, `PROBLEM` or none if unclear) and any revised code as a `suggestion`. NOVA doesn't choose between them, because it can't yet prove which is right. On `qwen2.5-coder:3b`, all 8 of the Coder's answers to the fixed questions passed, and the one suggestion made was wrong.
+
+- **No extra permissions.** Every step runs with the requester's own context. Nothing runs unless they have the permissions of every agent in the workflow.
+- **Fixed steps.** The orchestrator refuses any agent that isn't next in the workflow's list.
+- **A failed step ends the workflow** with that step's result code, and earlier answers are not returned. `STEP_ANSWER_UNUSABLE` means the first answer didn't hold exactly one code block. `WORKFLOW_FAILED` means the workflow itself broke.
+- **Time.** The limit is the sum of its agents' limits, 450 s for `reviewed-code`. `Task(..., time_limit=...)` shortens the whole workflow.
+- **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
+- **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
 **Measuring quality.** `python -m nova_intelligence.quality` asks 25 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 

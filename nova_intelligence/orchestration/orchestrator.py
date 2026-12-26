@@ -4,9 +4,10 @@ import threading
 import time
 
 from .authority import ContextAuthority
-from .contracts import ExecutionContext, ExecutionResult, Task
+from .contracts import MAX_TIME_LIMIT_SECONDS, ExecutionContext, ExecutionResult, Task
 from .registry import AgentRegistry
 from .task_log import MissingTaskLog, TaskLog
+from .workflows import UnusableAnswer, Workflow
 
 
 # Waiting in short steps keeps Ctrl+C working on Windows, where one long wait
@@ -83,9 +84,14 @@ class Orchestrator:
     Python can't stop a running thread, so the agent may still be working. Until
     it ends, new tasks are refused with AGENT_BUSY, both for that agent and for any
     other in the same busy group (agents that share a model).
+
+    A task can name a workflow instead of an agent. Its steps are ordinary tasks
+    that run one at a time with the requester's own context, so no step has more
+    permissions than the requester. Nothing runs unless the requester has the
+    permissions of every step.
     """
 
-    def __init__(self, registry, authority=None, task_log=None):
+    def __init__(self, registry, authority=None, task_log=None, workflows=()):
         if not isinstance(registry, AgentRegistry):
             raise TypeError("registry must be an AgentRegistry")
         if authority is not None and not isinstance(authority, ContextAuthority):
@@ -95,6 +101,15 @@ class Orchestrator:
         self.registry = registry
         self._authority = authority
         self._log = task_log
+        self._workflows = {}
+        for workflow in workflows:
+            if not isinstance(workflow, Workflow):
+                raise TypeError("workflows must be Workflow objects")
+            if workflow.NAME in self._workflows or registry.contains(workflow.NAME):
+                raise ValueError("Name already in use: {}".format(workflow.NAME))
+            if not workflow.AGENTS or not all(map(registry.contains, workflow.AGENTS)):
+                raise ValueError("{} needs registered agents".format(workflow.NAME))
+            self._workflows[workflow.NAME] = workflow
         self._overdue = {}  # busy group -> abandoned runs that have not ended
         self._overdue_lock = threading.Lock()
 
@@ -109,10 +124,11 @@ class Orchestrator:
             duration_ms=duration_ms,
         )
 
-    def _refuse(self, task, context, verified, error_code, error_message, missing=()):
+    def _refuse(self, task, context, verified, error_code, error_message, missing=(),
+                link=None):
         if self._log is not None:
             try:
-                self._log.refused(task, context, verified, error_code, missing)
+                self._log.refused(task, context, verified, error_code, missing, link)
             except Exception as exc:
                 error_message += " (not recorded: {})".format(type(exc).__name__)
         return self._failure(task, error_code, error_message)
@@ -122,50 +138,102 @@ class Orchestrator:
             raise TypeError("task must be a Task")
         if not isinstance(context, ExecutionContext):
             raise TypeError("context must be an ExecutionContext")
+        return self._execute(task, context)
 
+    @property
+    def workflow_names(self):
+        return tuple(sorted(self._workflows))
+
+    def _execute(self, task, context, link=None):
+        """link marks a workflow's step, see TaskLog.started."""
         verified = self._authority is not None and self._authority.verify(context)
 
         if self._authority is not None and not verified:
             return self._refuse(task, context, verified, "CONTEXT_NOT_ISSUED",
-                                "Execution context was not issued by the authority")
+                                "Execution context was not issued by the authority",
+                                link=link)
 
-        agent = self.registry.resolve(task.agent)
+        workflow = self._workflows.get(task.agent)
+        agents = (task.agent,) if workflow is None else workflow.AGENTS
 
-        if agent is None:
+        if not self.registry.contains(agents[0]):
             return self._refuse(task, context, verified, "AGENT_NOT_FOUND",
-                                "Requested agent is not registered")
+                                "Requested agent is not registered", link=link)
 
-        required = self.registry.required_permissions(task.agent)
+        required = frozenset().union(*map(self.registry.required_permissions, agents))
         missing = required.difference(context.permissions)
 
         if missing:
             return self._refuse(task, context, verified, "PERMISSION_DENIED",
-                                "Required permissions were not granted", missing)
+                                "Required permissions were not granted", missing, link)
 
         with self._overdue_lock:
-            busy = self._overdue.get(self.registry.busy_group(task.agent), 0)
+            busy = any(self._overdue.get(self.registry.busy_group(a), 0) for a in agents)
 
         if busy:
             return self._refuse(task, context, verified, "AGENT_BUSY",
                                 "The agent, or another using the same model, is "
-                                "still finishing a task that timed out")
+                                "still finishing a task that timed out", link=link)
 
-        limit = self.registry.time_limit(task.agent)
+        limit = sum(map(self.registry.time_limit, agents))
         if task.time_limit is not None:
             limit = min(limit, task.time_limit)
 
-        if self._log is None:
-            return self._run_limited(agent, task, context, limit, None)
-
+        run = None
         try:
-            run = self._log.started(task, context, verified, limit)
+            if self._log is not None:
+                run = self._log.started(task, context, verified, limit, link)
         except Exception as exc:
             return self._failure(
                 task, "TASK_LOG_UNAVAILABLE",
                 "The task was not run because it could not be recorded ({})".format(
                     type(exc).__name__))
 
-        return self._run_limited(agent, task, context, limit, run)
+        if workflow is not None:
+            result = self._run_workflow(workflow, task, context, limit, run)
+            return result if run is None else self._record(task, run, result)
+        return self._run_limited(
+            self.registry.resolve(task.agent), task, context, limit, run)
+
+    def _run_workflow(self, workflow, task, context, limit, run):
+        """Run the steps in order. run is the workflow's own id in the task log."""
+        started = time.perf_counter()
+
+        def failure(error_code, error_message):
+            return self._failure(task, error_code, error_message,
+                                 (time.perf_counter() - started) * 1000)
+
+        number, output = 0, None
+        try:
+            steps = workflow.steps(task.input)
+            while True:
+                agent, step_input = steps.send(output)
+                number += 1
+                if number > len(workflow.AGENTS) or agent != workflow.AGENTS[number - 1]:
+                    return failure("WORKFLOW_FAILED", "The workflow left its fixed steps")
+                left = limit - (time.perf_counter() - started)
+                if left <= 0:
+                    return failure("TASK_TIMEOUT", "The workflow passed its time limit")
+                result = self._execute(
+                    Task(task.task_id, agent, step_input, {},
+                         min(left, MAX_TIME_LIMIT_SECONDS)), context,
+                    {"workflow_run": run, "step": number})
+                if not result.success:
+                    return failure(result.error_code, "Step {} ({}) failed: {}".format(
+                        number, agent, result.error_message or "no reason given")[:256])
+                output = result.output
+        except StopIteration as end:
+            answer = end.value
+        except UnusableAnswer:
+            return failure("STEP_ANSWER_UNUSABLE", "The answer from step {} ({}) could not "
+                           "be used".format(number, workflow.AGENTS[number - 1]))
+        except Exception:
+            return failure("WORKFLOW_FAILED", "The workflow failed")
+        try:
+            return ExecutionResult(task.task_id, task.agent, True, answer,
+                                   duration_ms=(time.perf_counter() - started) * 1000)
+        except ValueError:
+            return failure("WORKFLOW_FAILED", "The workflow gave an unsupported result")
 
     def _run_limited(self, agent, task, context, limit, run):
         """Run the agent and record how it ended. run is None without a task log."""
