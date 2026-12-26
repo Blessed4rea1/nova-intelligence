@@ -14,6 +14,7 @@ from nova_intelligence.orchestration import (
     Task,
     TaskLog,
 )
+from nova_intelligence.orchestration.specialists import SPECIALISTS
 from nova_intelligence.orchestration.task_log import MissingTaskLog
 from nova_intelligence.providers import ProviderRouter
 
@@ -66,6 +67,7 @@ class NovaRuntime:
             raise TypeError("task_log must be a TaskLog or None")
 
         agents = [LLMAgent(provider_router)]
+        agents += [specialist(provider_router) for specialist in SPECIALISTS]
 
         if alia_client is not None:
             agents.append(ALIAAgent(alia_client))

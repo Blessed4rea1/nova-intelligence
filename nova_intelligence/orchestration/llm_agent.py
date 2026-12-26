@@ -12,6 +12,10 @@ from .agent import Agent
 from .contracts import ExecutionContext, ExecutionResult, Task
 
 
+class InputTooLong(ValueError):
+    """The task input is valid but too long for the model."""
+
+
 class LLMAgent(Agent):
     """Executes validated chat tasks through an explicitly configured router."""
 
@@ -23,6 +27,11 @@ class LLMAgent(Agent):
         if not isinstance(router, ProviderRouter):
             raise TypeError("router must be a ProviderRouter")
         self.router = router
+        self.busy_group = router
+
+    def build_messages(self, task_input):
+        """Return the conversation to send. Raise ValueError if the input is invalid."""
+        return task_input.get("messages")
 
     def execute(self, task, context):
         if not isinstance(task, Task):
@@ -32,18 +41,25 @@ class LLMAgent(Agent):
         if task.agent != self.NAME:
             raise ValueError("Task is assigned to another agent")
 
-        messages = task.input.get("messages")
         provider = task.input.get("provider")
 
         try:
-            validated_messages = validate_messages(messages)
+            validated_messages = validate_messages(self.build_messages(task.input))
+        except InputTooLong:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="INPUT_TOO_LONG",
+                error_message="The task input is too long for the model",
+            )
         except (TypeError, ValueError):
             return ExecutionResult(
                 task_id=task.task_id,
                 agent=self.NAME,
                 success=False,
                 error_code="INVALID_TASK_INPUT",
-                error_message="The chat task input is invalid",
+                error_message="The task input is invalid",
             )
 
         if provider is not None and (

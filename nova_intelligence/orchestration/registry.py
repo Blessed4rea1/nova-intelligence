@@ -21,6 +21,7 @@ class AgentRegistry:
         self._agents = {}
         self._permissions = {}
         self._time_limits = {}
+        self._busy_groups = {}
         self._sealed = False
 
     def seal(self):
@@ -78,6 +79,7 @@ class AgentRegistry:
 
         self._agents[name] = agent
         self._time_limits[name] = time_limit
+        self._busy_groups[name] = name if agent.busy_group is None else agent.busy_group
         self._permissions[name] = permissions
         return name
 
@@ -91,6 +93,10 @@ class AgentRegistry:
 
     def time_limit(self, name):
         return self._time_limits.get(name)
+
+    def busy_group(self, name):
+        """What the agent keeps busy: itself, or something it shares with others."""
+        return self._busy_groups.get(name)
 
     def contains(self, name):
         return self.resolve(name) is not None

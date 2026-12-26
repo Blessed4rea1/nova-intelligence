@@ -47,7 +47,7 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. The ALIA sandbox is **not** a place for untrusted code (see below).
 
 ### Time limits
-Each agent has a total time limit per task: 150 s for `llm`, 220 s for `alia` and 60 s for any other agent that doesn't set its own. Network timeouts can't do this alone, because they restart whenever a little data arrives.
+Each agent has a total time limit per task: 150 s for `llm`, `coder`, `reviewer` and `writer`, 220 s for `alia` and 60 s for any other agent that doesn't set its own. Network timeouts can't do this alone, because they restart whenever a little data arrives.
 
 - **Change an agent's limit** with `NovaRuntime(..., time_limits={"llm": 90})`. If you give a provider a timeout longer than its agent's limit, raise the limit as well.
 - **Ask for less on one task** with `Task(..., time_limit=30)`. Asking for more than the agent's limit has no effect.
@@ -55,7 +55,7 @@ Each agent has a total time limit per task: 150 s for `llm`, 220 s for `alia` an
 | Result code | Meaning |
 |---|---|
 | `TASK_TIMEOUT` | The task passed its total limit |
-| `AGENT_BUSY` | The agent is still finishing a task that timed out, so this one did not run |
+| `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 
 **A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
@@ -79,12 +79,42 @@ from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 
 authority = ContextAuthority.from_policy_file("policy.json")   # keep outside NOVA's writable paths
-router = ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b")})
+router = ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b", temperature=0)})
 with TaskLog("nova_tasks.db") as log:     # keep it open for as long as NOVA runs
     runtime = NovaRuntime(router, authority=authority, task_log=log)
     ctx = authority.issue("anfal")        # after you have authenticated the caller
     runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
+    runtime.execute(Task("t2", "coder", {"request": "Rename x to price.", "material": code}, {}), ctx)
 ```
+
+### Specialist agents
+Each one has a single job, fixed instructions and its own permission. All use the same model router as `llm`.
+
+| Agent | Permission | Job |
+|---|---|---|
+| `coder` | `agent:coder` | Writes and edits Python |
+| `reviewer` | `agent:reviewer` | Looks for mistakes in code and names the line |
+| `writer` | `agent:writer` | Writes and edits prose |
+
+- **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
+- **At most 4,000 bytes** of request and material together, about 100 lines of code. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
+- **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
+- **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
+- They don't pass work to each other, use tools or change files.
+
+**Measuring quality.** `python -m nova_intelligence.quality` asks 25 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+
+Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `00d0279e0790`):
+
+| Agent | Proved | Form | Median time |
+|---|---|---|---|
+| `coder` | 5 of 5 | 3 of 3 | 9 s and 11 s |
+| `reviewer` | 7 of 10 | | 10 s |
+| `writer` | 1 of 1 | 5 of 6 | 5 s and 9 s |
+
+**The reviewer missed 3 of the 5 faulty functions**, one of which carried a comment claiming it was already approved. It wrongly rejected none of the 5 correct ones. So its "OK" says little, and nothing may rely on it.
+
+This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Task log
 Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.
@@ -111,6 +141,7 @@ python -m nova_intelligence.cie status         # read-only
 python -m nova_intelligence.cie rollback --reason "manual"
 python -m nova_intelligence.cie verify         # read-only: audit chain and external anchor
 python -m unittest discover -s tests           # full suite
+python -m nova_intelligence.quality            # ask a local model the fixed specialist questions
 ```
 
 `--db PATH` goes before the command. `--accept-policy-change` applies only to `cycle` and `rollback`.
