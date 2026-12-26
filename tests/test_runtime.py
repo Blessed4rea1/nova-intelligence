@@ -48,7 +48,7 @@ class NovaRuntimeTests(unittest.TestCase):
     def test_runtime_registers_llm_agent_by_default(self):
         runtime = NovaRuntime(self.router)
 
-        self.assertEqual(runtime.agent_names, ("llm",))
+        self.assertEqual(runtime.agent_names, ("coder", "llm", "reviewer", "writer"))
         self.assertTrue(runtime.registry.contains("llm"))
         self.assertFalse(runtime.registry.contains("alia"))
 
@@ -56,7 +56,8 @@ class NovaRuntimeTests(unittest.TestCase):
         client = self.make_client()
         runtime = NovaRuntime(self.router, alia_client=client)
 
-        self.assertEqual(runtime.agent_names, ("alia", "llm"))
+        self.assertEqual(runtime.agent_names,
+                         ("alia", "coder", "llm", "reviewer", "writer"))
         self.assertTrue(runtime.registry.contains("alia"))
         self.assertIs(runtime.registry.resolve("alia").client, client)
         client.close()

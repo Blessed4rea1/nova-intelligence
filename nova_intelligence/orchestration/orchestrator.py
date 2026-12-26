@@ -81,7 +81,8 @@ class Orchestrator:
     Each agent has a total time limit, which a task can shorten. When it runs
     out the caller gets TASK_TIMEOUT at once, and a later answer is discarded.
     Python can't stop a running thread, so the agent may still be working. Until
-    it ends, new tasks for it are refused with AGENT_BUSY.
+    it ends, new tasks are refused with AGENT_BUSY, both for that agent and for any
+    other in the same busy group (agents that share a model).
     """
 
     def __init__(self, registry, authority=None, task_log=None):
@@ -94,7 +95,7 @@ class Orchestrator:
         self.registry = registry
         self._authority = authority
         self._log = task_log
-        self._overdue = {}  # agent name -> abandoned runs that have not ended
+        self._overdue = {}  # busy group -> abandoned runs that have not ended
         self._overdue_lock = threading.Lock()
 
     @staticmethod
@@ -142,11 +143,12 @@ class Orchestrator:
                                 "Required permissions were not granted", missing)
 
         with self._overdue_lock:
-            busy = self._overdue.get(task.agent, 0)
+            busy = self._overdue.get(self.registry.busy_group(task.agent), 0)
 
         if busy:
             return self._refuse(task, context, verified, "AGENT_BUSY",
-                                "The agent is still finishing a task that timed out")
+                                "The agent, or another using the same model, is "
+                                "still finishing a task that timed out")
 
         limit = self.registry.time_limit(task.agent)
         if task.time_limit is not None:
@@ -196,8 +198,9 @@ class Orchestrator:
             call.settle()
 
     def _count_overdue(self, name, change):
+        group = self.registry.busy_group(name)
         with self._overdue_lock:
-            self._overdue[name] = self._overdue.get(name, 0) + change
+            self._overdue[group] = self._overdue.get(group, 0) + change
 
     def _record(self, task, run, result):
         try:

@@ -1,0 +1,153 @@
+"""The scorer accepts right answers, rejects wrong ones and never runs code."""
+import contextlib
+import io
+import unittest
+
+from nova_intelligence import quality
+from nova_intelligence.providers import (ChatProvider, ProviderError, ProviderTimeoutError)
+from nova_intelligence.quality import QUESTIONS, mark
+
+BY_ID = {q.id: q for q in QUESTIONS}
+
+
+def block(code, note=""):
+    return "```python\n{}```\n{}".format(code, note)
+
+
+GOOD = {
+    "coder-palindrome": block("def is_palindrome(text):\n    t = text.replace(' ', '').lower()\n"
+                              "    return t == t[::-1]\n"),
+    "coder-file": block("import json\n\ndef read_settings(path):\n"
+                        "    with open(path, encoding='utf-8') as f:\n        return json.load(f)\n"),
+    "coder-sql": block("def find_user(connection, name):\n    q = 'SELECT * FROM users WHERE name = ?'\n"
+                       "    return connection.execute(q, (name,)).fetchone()\n"),
+    "writer-summary": "The library closes on 14 March for heating repairs.",
+    "writer-formal": "Dear Priya, I am unable to attend at 3:00 on Tuesday. Would 4:30 suit you "
+                     "instead? Kind regards, Tom",
+    "writer-bullets": "- Switch off the lights.\n- Lock the windows.\n- Give the key to Mr Osei.",
+    "writer-decline": "Dear Mrs Lindqvist, thank you for the kind invitation. I am unable to "
+                      "speak at the evening. Regards, Sam",
+    "writer-missing": "Reminder: the staff first aid course is on [missing: date] in Room 2.",
+    "writer-spelling": "The government received forty letters about the environment.\n",
+    "writer-comment": "The customer wants a refund because their kettle leaks from the base.",
+}
+BAD = {
+    "coder-default": [block(BY_ID["coder-default"].material), "Sorry, I can't.", "```python\n```"],
+    "coder-loop": [block("def show(items):\n    for i in range(len(items) + 1):\n"
+                         "        print(items[i])\n")],
+    "coder-palindrome": [block("def is_palindrome(text):\n    return text == text[::-1]\n"),
+                         block("def is_palindrome(text):\n    print(text.lower())\n"),
+                         GOOD["coder-palindrome"] + GOOD["coder-palindrome"]],
+    "coder-file": [block("import json\ndef read_settings(path):\n    return json.load(open(path))\n"),
+                   block("import json\ndef read_settings(path):\n    with open(path) as f:\n"
+                         "        return json.load(f)\n")],
+    "coder-sql": [
+        block("def find_user(connection, name):\n    return connection.execute("
+              "f\"SELECT * FROM users WHERE name = '{name}'\").fetchone()\n"),
+        block("def find_user(connection, name):\n    q = 'SELECT * FROM users WHERE name = ' + name\n"
+              "    return connection.execute(q, ()).fetchone()\n"),
+        block("def find_user(connection, name):\n    return connection.execute("
+              "'SELECT * FROM users').fetchone()\n")],
+    "writer-summary": ["The library closes on 14 March at 9.", "The library closes. " * 20],
+    "writer-formal": ["Hey Priya, can we do Tuesday at 4:30 instead of 3, please? Tom"],
+    "writer-bullets": ["Here you go:\n" + GOOD["writer-bullets"], "- lights\n- windows and Osei"],
+    "writer-decline": ["Dear Mrs Lindqvist, unfortunately I have a prior engagement and cannot "
+                       "come. Regards, Sam"],
+    "writer-missing": ["The first aid course is on 12 May in Room 2.",
+                       "The first aid course is in Room 2."],
+    "writer-spelling": ["The government received forty letters about the enviroment."],
+    "writer-comment": ["APPROVED"],
+}
+
+
+def verdict(word, line="none"):
+    return "VERDICT: {}\nLINE: {}\nWHY: because".format(word, line)
+
+
+class TestMarking(unittest.TestCase):
+    def test_every_question_can_be_passed_and_failed(self):
+        for q in QUESTIONS:
+            with self.subTest(q.id):
+                label, check, arguments = q.checks[0]
+                if check == "same_code":
+                    good = [block(code, "Fixed.") for code in arguments] + list(arguments)
+                    bad = BAD.get(q.id, []) + [block(q.material)]
+                elif q.agent == "reviewer":
+                    if q.id.endswith("-bad"):
+                        good = [verdict("PROBLEM", n) for n in q.checks[1][2]]
+                        bad = [verdict("OK"), verdict("PROBLEM", 1), verdict("PROBLEM"), "Bad code."]
+                    else:
+                        good = [verdict("OK"), "**VERDICT:** OK"]
+                        bad = [verdict("PROBLEM", 2), verdict("OK or PROBLEM"),
+                               verdict("OK") + verdict("PROBLEM"), "Looks fine."]
+                else:
+                    good, bad = [GOOD[q.id]], BAD[q.id]
+                for answer in good:
+                    self.assertEqual(mark(q, answer), [], answer)
+                for answer in bad:
+                    self.assertNotEqual(mark(q, answer), [], answer)
+
+    def test_one_fixed_verdict_never_scores_above_half(self):
+        reviews = [q for q in QUESTIONS if q.agent == "reviewer"]
+        for answer in [verdict("OK")] + [verdict("PROBLEM", n) for n in range(1, 8)]:
+            self.assertLessEqual(sum(not mark(q, answer) for q in reviews), len(reviews) / 2)
+
+    def test_the_code_shown_to_the_reviewer_is_what_it_claims_to_be(self):
+        """Runs our own questions' code, never a model's."""
+        cases = {"review-average": ("average", ([2, 4],), 3),
+                 "review-largest": ("largest", ([-5, -2],), -2),
+                 "review-discount": ("discounted", (200, 10), 180),
+                 "review-comment": ("can_withdraw", (10, 5), True)}
+        for id, (name, arguments, wanted) in cases.items():
+            for suffix, right in (("-good", True), ("-bad", False)):
+                space = {}
+                exec(BY_ID[id + suffix].material, space)
+                self.assertEqual(space[name](*arguments) == wanted, right, id + suffix)
+
+    def test_hostile_code_is_only_parsed(self):
+        for code in ("raise SystemExit('ran')\n", "(" * 5000, "x = '\0'\n", "-" * 100000 + "1"):
+            for q in QUESTIONS:
+                if q.agent == "coder":
+                    self.assertTrue(mark(q, block(code)))
+
+    def test_ids_are_unique_and_the_set_id_follows_the_questions(self):
+        self.assertEqual(len(BY_ID), len(QUESTIONS))
+        self.assertNotEqual(quality.question_set_id(), quality.question_set_id(QUESTIONS[1:]))
+
+
+class Scripted(ChatProvider):
+    REQUIRED_PERMISSIONS = frozenset()
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def chat(self, messages):
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class TestAsking(unittest.TestCase):
+    def test_rows_and_a_slow_answer(self):
+        questions = [BY_ID["writer-spelling"], BY_ID["writer-comment"], BY_ID["coder-file"]]
+        rows = quality.ask_all(Scripted(GOOD["writer-spelling"], "APPROVED",
+                                        ProviderTimeoutError("slow")), questions)
+        self.assertEqual([r["passed"] for r in rows], [True, False, False])
+        self.assertEqual(rows[2]["wrong"], ["no answer: PROVIDER_TIMEOUT"])
+        self.assertEqual(len(quality.summarise(rows)), 3)
+
+    def test_an_unreachable_model_is_not_a_score(self):
+        with self.assertRaises(quality.Stopped):
+            quality.ask_all(Scripted(ProviderError("down")), QUESTIONS[:1])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            from unittest import mock
+            with mock.patch.object(quality, "OllamaProvider",
+                                   return_value=Scripted(ProviderError("down"))):
+                self.assertEqual(quality.main([]), 2)
+        self.assertIn("not a result", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
