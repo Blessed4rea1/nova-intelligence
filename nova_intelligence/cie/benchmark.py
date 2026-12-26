@@ -66,6 +66,39 @@ def golden(n=60):
     return generate(n, SEEDS["golden"], noisy=False)
 
 
+class InquiryData:
+    """The data CIE uses for the inquiry router. An agent class can name another
+    source in ``DATA``, with these same methods."""
+
+    @staticmethod
+    def train():
+        return generate(400, SEEDS["train"])
+
+    @staticmethod
+    def dev():
+        return generate(300, SEEDS["dev"])
+
+    @staticmethod
+    def golden():
+        return golden()
+
+    @staticmethod
+    def benchmark(n):
+        return generate(n, SEEDS["benchmark"])
+
+    @staticmethod
+    def live(n, cycle):
+        return generate(n, SEEDS["live"] + cycle)
+
+    @staticmethod
+    def fresh(n, seed):
+        return generate(n, seed)
+
+
+def data_for(agent_cls):
+    return getattr(agent_cls, "DATA", InquiryData)
+
+
 def evaluate(agent, cases):
     rows = []
     for c in cases:

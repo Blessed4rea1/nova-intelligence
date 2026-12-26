@@ -102,6 +102,38 @@ Each one has a single job, fixed instructions and its own permission. All use th
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - They don't call each other, use tools or change files. Only the orchestrator passes work on, in a workflow.
 
+### Choosing the agent
+`runtime.route("...")` suggests an agent for a request. It uses a small trained classifier like CIE's, not a language model, so it takes well under a millisecond. **It only suggests:** nothing runs, and permissions are checked when you send the task.
+
+```python
+found = runtime.route("Proofread my cover letter")
+agent = found.agent or ask_user(found.options)     # None means it's unsure, so ask
+runtime.record_route(found, agent, "t4")           # optional: tells CIE what you wanted
+```
+
+It chooses between `coder`, `reviewer`, `writer` and general questions, which go to `alia` if it is connected and to `llm` otherwise. It doesn't suggest workflows. Try it with `python -m nova_intelligence.routing "your request"`.
+
+Results on 112 handwritten requests that nothing was trained or tuned on (`--measure`):
+
+| Requests | Right | Asked | Wrong |
+|---|---|---|---|
+| 100 with a clear destination | 71 | 23 | 6 |
+| 12 too vague to send anywhere, such as "fix this" | | 4 | 8 |
+
+It often guesses on very vague requests, so show the user where a request is going. The same author wrote the training and test requests, so expect real use to go somewhat worse.
+
+**CIE can improve it** in its own database, `nova_router.db`. CIE refuses to open one agent's database for another.
+
+```bash
+python -m nova_intelligence.cie --agent task_router cycle -n 6
+python -m nova_intelligence.cie --agent task_router report
+```
+
+- Use the result with `NovaRuntime(..., task_router=TaskRouter("nova_router.db"))`. Settings are read once, when it starts.
+- **Real use steers CIE.** `record_route` saves the agent you wanted, whether the router was right, and the task id, but never the request's text. With 20 or more outcomes for the current settings, CIE looks at their weaknesses first. Every change is still tested on generated requests before it is used.
+- **CIE can't teach it to guess.** The confidence threshold is locked, and a change that sends more requests to the wrong agent is rejected, even if it also gets more right.
+- `report` scores lower than the table above, because CIE holds back half of the training phrases to test its changes.
+
 ### Guardian and Critic
 `NovaRuntime` always uses both. Neither asks a model, and no agent or workflow can change what they decide. They are separate from CIE's Guardian and Critic, which judge configuration changes.
 
@@ -176,6 +208,7 @@ python -m nova_intelligence.cie status         # read-only
 python -m nova_intelligence.cie rollback --reason "manual"
 python -m nova_intelligence.cie verify         # read-only: audit chain and external anchor
 python -m unittest discover -s tests           # full suite
+python -m nova_intelligence.routing --measure  # score the task router
 python -m nova_intelligence.quality            # ask a local model the fixed specialist questions
 ```
 
