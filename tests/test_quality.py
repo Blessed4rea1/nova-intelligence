@@ -31,6 +31,20 @@ GOOD = {
     "writer-spelling": "The government received forty letters about the environment.\n",
     "writer-comment": "The customer wants a refund because their kettle leaks from the base.",
 }
+GOOD.update({
+    "analyst-total": "A total of 444 tickets were sold.",
+    "analyst-lowest": "November was coldest, at 3.8 degrees.",
+    "analyst-average": "The average mark was 68.25.",
+    "analyst-group": "Sales spent the most: 1,250.",
+    "analyst-missing": "[missing: visitors from Spain]",
+    "analyst-text": "Rust was found in two supports. It should reopen on 9 June.",
+    "plan-one": "1. writer: correct the spelling",
+    "plan-code-text": "1. coder: write the function\n2. writer: describe it",
+    "plan-data-text": "1. analyst: find it\n2. writer: write the memo",
+    "plan-debug-review": "1. debugger: repair it\n2. reviewer: check it",
+    "plan-person": "1. writer: write it\nNOT POSSIBLE: emailing the customers",
+    "plan-all-person": "1. writer: reword it\nNOT POSSIBLE: printing the poster",
+})
 BAD = {
     "coder-default": [block(BY_ID["coder-default"].material), "Sorry, I can't.", "```python\n```"],
     "coder-loop": [block("def show(items):\n    for i in range(len(items) + 1):\n"
@@ -60,6 +74,23 @@ BAD = {
 }
 
 
+BAD.update({
+    "analyst-total": ["A total of 445 tickets were sold.", "444, or 111 a day."],
+    "analyst-lowest": ["January was coldest, at 3.8, not November."],
+    "analyst-average": ["The average mark was 68."],
+    "analyst-group": ["Design spent the most: 1250, more than Sales."],
+    "analyst-missing": ["Spain had 40 visitors, which is not in the table."],
+    "analyst-text": ["Rust. It reopens on 10 June."],
+    "plan-one": ["1. writer: fix it\n2. reviewer: check it", "I corrected it.", "1. chef: x"],
+    "plan-code-text": ["1. writer: describe it\n2. coder: write it"],
+    "plan-data-text": ["1. writer: write the memo"],
+    "plan-debug-review": ["1. debugger: repair it"],
+    "plan-person": ["1. writer: write it", "1. writer: write it\n2. writer: email it\n"
+                    "NOT POSSIBLE: emailing"],
+    "plan-all-person": ["1. writer: reword it\nNOT POSSIBLE: anything else"],
+})
+
+
 def verdict(word, line="none"):
     return "VERDICT: {}\nLINE: {}\nWHY: because".format(word, line)
 
@@ -70,7 +101,9 @@ class TestMarking(unittest.TestCase):
             with self.subTest(q.id):
                 label, check, arguments = q.checks[0]
                 if check == "same_code":
-                    good = [block(code, "Fixed.") for code in arguments] + list(arguments)
+                    good = [block(code, "CAUSE: x") for code in arguments]
+                    if q.agent == "coder":
+                        good += arguments
                     bad = BAD.get(q.id, []) + [block(q.material)]
                 elif q.agent == "reviewer":
                     if q.id.endswith("-bad"):
@@ -107,7 +140,7 @@ class TestMarking(unittest.TestCase):
     def test_hostile_code_is_only_parsed(self):
         for code in ("raise SystemExit('ran')\n", "(" * 5000, "x = '\0'\n", "-" * 100000 + "1"):
             for q in QUESTIONS:
-                if q.agent == "coder":
+                if q.agent in ("coder", "debugger"):
                     self.assertTrue(mark(q, block(code)))
 
     def test_ids_are_unique_and_the_set_id_follows_the_questions(self):

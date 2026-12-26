@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 from .specialists import code_blocks
+from .tables import facts, unknown_numbers
 
 FAILED, UNPROVEN, UNCHECKED = "failed", "unproven", "unchecked"
 MAX_CODE_BYTES = 20000
@@ -26,6 +27,7 @@ ONE_BLOCK = "holds exactly one code block"
 VALID = "is valid Python {}.{}".format(*sys.version_info)
 DEFINED = "every name it uses is defined"
 CHANGED = "changes the code it was given"
+SOURCED = "every number is in the data or was calculated by code"
 
 
 def _inspect(code, known):
@@ -79,6 +81,14 @@ def check_code(task_input, answer):
     return checks
 
 
+def check_numbers(task_input, answer):
+    """Say whether an answer about data uses any number that has no source."""
+    material = task_input.get("material") or ""
+    unknown = unknown_numbers(answer, task_input["request"], material,
+                              "\n".join(facts(material)))
+    return [{"check": SOURCED, "passed": not unknown, "detail": ", ".join(unknown) or None}]
+
+
 def status_of(checks):
     if not checks:
         return UNCHECKED
@@ -88,13 +98,14 @@ def status_of(checks):
 class TaskCritic:
     """Assesses successful answers. Agents and workflows can't set their own label."""
 
-    CODE = frozenset({"coder", "reviewed-code"})
 
     def assess(self, task, output):
         checks = None
-        if task.agent in self.CODE:
-            try:
+        try:
+            if task.agent in ("coder", "debugger", "reviewed-code"):
                 checks = check_code(task.input, output["response"])
-            except Exception:
-                pass  # not checked, and labelled so
+            elif task.agent == "analyst":
+                checks = check_numbers(task.input, output["response"])
+        except Exception:
+            pass  # not checked, and labelled so
         return {"status": status_of(checks), "checks": checks or []}

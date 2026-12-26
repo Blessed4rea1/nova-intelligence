@@ -35,7 +35,7 @@ def _freeze(value: Any) -> Any:
             frozen[key] = _freeze(item)
         return MappingProxyType(frozen)
 
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):  # a frozen list is a tuple
         return tuple(_freeze(item) for item in value)
 
     raise ValueError(

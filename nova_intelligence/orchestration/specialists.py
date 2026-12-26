@@ -9,7 +9,8 @@ not make that impossible, so an answer is a draft and never a decision.
 import hashlib
 import re
 
-from .llm_agent import InputTooLong, LLMAgent
+from .llm_agent import InputTooLong, LLMAgent, UnusableAnswer
+from .tables import facts
 
 # About 100 lines of code. Two things set this limit:
 # - Ollama silently drops the start of a conversation that doesn't fit its context
@@ -44,6 +45,7 @@ class SpecialistAgent(LLMAgent):
 
     NAME = None
     INSTRUCTIONS = None
+    MAX_INPUT_BYTES = MAX_INPUT_BYTES
 
     def build_messages(self, task_input):
         if set(task_input) - {"request", "material", "provider"}:
@@ -52,7 +54,7 @@ class SpecialistAgent(LLMAgent):
         for text in (request,) if material is None else (request, material):
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("request and material must be non-empty strings")
-        if len((request + (material or "")).encode("utf-8")) > MAX_INPUT_BYTES:
+        if len((request + (material or "")).encode("utf-8")) > self.MAX_INPUT_BYTES:
             raise InputTooLong("the request and material are too long")
 
         if material is not None:
@@ -119,4 +121,99 @@ class WriterAgent(SpecialistAgent):
     )
 
 
-SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent)
+class DebuggerAgent(SpecialistAgent):
+    """Explains a fault and returns the repaired code, which has not been run."""
+
+    NAME = "debugger"
+    REQUIRED_PERMISSIONS = frozenset({"agent:debugger"})
+    INSTRUCTIONS = (
+        "You find and repair faults in Python code. The request gives the error message "
+        "or says what goes wrong.\n"
+        "- First write one line that starts with CAUSE: and explains the fault.\n"
+        "- Then give the complete repaired code in one ```python code block.\n"
+        "- Repair the cause. Do not hide the error with try and except.\n"
+        "- Change only what is needed, and do not add example calls."
+    )
+
+
+class AnalystAgent(SpecialistAgent):
+    """Answers questions about data or text. Code does the arithmetic for tables."""
+
+    NAME = "analyst"
+    REQUIRED_PERMISSIONS = frozenset({"agent:analyst"})
+    # Tables take far longer to read than code: 2,000 bytes took 108 seconds, too
+    # close to the provider's limit of 120.
+    MAX_INPUT_BYTES = 1500
+    INSTRUCTIONS = (
+        "You answer questions about the data or text you are given.\n"
+        "- Tables come with FACTS that were calculated for you and are correct. Use them. "
+        "Never do your own arithmetic.\n"
+        "- Use only numbers that are in the material or the FACTS.\n"
+        "- If the material does not hold the answer, write [missing: what is needed].\n"
+        "- Answer in at most three sentences."
+    )
+
+    def present(self, material):
+        found = facts(material)
+        return material + ("\n\nFACTS\n" + "\n".join(found) if found else "")
+
+
+# The only steps a plan may use: every other specialist, and the workflow.
+PLAN_STEPS = {
+    "coder": "writes or edits Python code",
+    "reviewer": "looks for mistakes in code",
+    "debugger": "repairs code that fails",
+    "writer": "writes or edits text",
+    "analyst": "answers questions about data or text it is given",
+    "reviewed-code": "writes code and has it reviewed",
+}
+MAX_PLAN_STEPS = 6
+
+
+def read_plan(answer):
+    """Return the steps of a plan as ``(agent, job)`` pairs, or raise UnusableAnswer."""
+    steps = []
+    for line in answer.splitlines():
+        numbered = re.match(r"\s*(?:step\s+)?(\d+)[.):]\s*(.*)", line, re.I)
+        if numbered is None:
+            continue
+        found = re.fullmatch(r"[*`]*([\w-]+)[*`]*\s*:[*`]*\s*(\S.*)", numbered.group(2).strip())
+        if found is None or int(numbered.group(1)) != len(steps) + 1:
+            raise UnusableAnswer("PLAN_UNREADABLE", "The plan is not in the form asked for")
+        if found.group(1) not in PLAN_STEPS:
+            raise UnusableAnswer("PLAN_NOT_ALLOWED",
+                                 "The plan uses a step that is not on the approved list")
+        steps.append(found.groups())
+    if not 1 <= len(steps) <= MAX_PLAN_STEPS:
+        raise UnusableAnswer("PLAN_UNREADABLE", "The plan has no steps, or too many")
+    return steps
+
+
+class PlannerAgent(SpecialistAgent):
+    """Suggests steps from the approved list. Nothing it suggests is run."""
+
+    NAME = "planner"
+    REQUIRED_PERMISSIONS = frozenset({"agent:planner"})
+    INSTRUCTIONS = (
+        "You split a job into the fewest possible steps. Each step is done by one of "
+        "these helpers:\n"
+        + "".join("- {}: {}\n".format(*step) for step in PLAN_STEPS.items()) +
+        "Most jobs need one or two helpers. Leave out every helper the job does not ask "
+        "for. Use at most {} steps. No helper can send messages, open files, browse the "
+        "web or run code, so never give a helper such a step. If the job asks for one, "
+        "add a last line that starts with NOT POSSIBLE: and names it.\n"
+        "Example job: Shorten my article and post it on my website.\n"
+        "1. writer: shorten the article\n"
+        "NOT POSSIBLE: posting it on the website\n"
+        "Example job: Add a total to my invoice code and explain the change to a client.\n"
+        "1. coder: add a total to the invoice code\n"
+        "2. writer: explain the change to the client\n"
+        "Now reply to the user's job in the same way.".format(MAX_PLAN_STEPS)
+    )
+
+    def read_answer(self, response):
+        return {"steps": [{"agent": agent, "job": job} for agent, job in read_plan(response)]}
+
+
+SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
+               PlannerAgent)

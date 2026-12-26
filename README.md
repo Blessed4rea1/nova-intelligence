@@ -47,7 +47,7 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - **Trust boundary:** these controls protect against untrusted tasks, requests and model output. Python code running inside the same process is trusted. The ALIA sandbox is **not** a place for untrusted code (see below).
 
 ### Time limits
-Each agent has a total time limit per task: 150 s for `llm`, `coder`, `reviewer` and `writer`, 220 s for `alia` and 60 s for any other agent that doesn't set its own. Network timeouts can't do this alone, because they restart whenever a little data arrives.
+Each agent has a total time limit per task: 150 s for `llm` and the specialist agents, 220 s for `alia` and 60 s for any other agent that doesn't set its own. Network timeouts can't do this alone, because they restart whenever a little data arrives.
 
 - **Change an agent's limit** with `NovaRuntime(..., time_limits={"llm": 90})`. If you give a provider a timeout longer than its agent's limit, raise the limit as well.
 - **Ask for less on one task** with `Task(..., time_limit=30)`. Asking for more than the agent's limit has no effect.
@@ -95,11 +95,16 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `coder` | `agent:coder` | Writes and edits Python |
 | `reviewer` | `agent:reviewer` | Looks for mistakes in code and names the line |
 | `writer` | `agent:writer` | Writes and edits prose |
+| `debugger` | `agent:debugger` | Explains an error and returns repaired code |
+| `analyst` | `agent:analyst` | Answers questions about data or text |
+| `planner` | `agent:planner` | Suggests which agents to use, in what order |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
-- **At most 4,000 bytes** of request and material together, about 100 lines of code. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
+- **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
 - **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
+- **Code does the Analyst's arithmetic.** For a comma or tab-separated table with a header, NOVA works out totals, averages, highest, lowest and group totals, and gives them to the model.
+- **Planner only suggests.** Each step must be `coder`, `reviewer`, `debugger`, `writer`, `analyst` or `reviewed-code`, with at most 6 steps. Any other plan is refused (`PLAN_NOT_ALLOWED` or `PLAN_UNREADABLE`). The steps are in `output["steps"]`, and nothing runs them. An approved step can still be the wrong one, so check a plan before you follow it.
 - They don't call each other, use tools or change files. Only the orchestrator passes work on, in a workflow.
 
 ### Choosing the agent
@@ -111,7 +116,7 @@ agent = found.agent or ask_user(found.options)     # None means it's unsure, so 
 runtime.record_route(found, agent, "t4")           # optional: tells CIE what you wanted
 ```
 
-It chooses between `coder`, `reviewer`, `writer` and general questions, which go to `alia` if it is connected and to `llm` otherwise. It doesn't suggest workflows. Try it with `python -m nova_intelligence.routing "your request"`.
+It chooses between `coder`, `reviewer`, `writer` and general questions, which go to `alia` if it is connected and to `llm` otherwise. It doesn't suggest `debugger`, `analyst`, `planner` or workflows yet. Try it with `python -m nova_intelligence.routing "your request"`.
 
 Results on 112 handwritten requests that nothing was trained or tuned on (`--measure`):
 
@@ -155,7 +160,7 @@ The secret check covers `llm` and the specialist agents. It recognises common sh
 | `unproven` | It passed every check but may still be wrong |
 | `unchecked` | No check applies, as with prose, reviews and chat, or it could not be checked |
 
-There is no label for "correct". For `coder` and `reviewed-code`, Critic checks that the answer holds one code block, is valid for the Python version NOVA runs on, uses only names that are defined, and changes the code it was given. A name that also appears in the request or the original code is assumed to be defined elsewhere. Code is compiled in a separate process, because some code can crash Python's compiler, and is never run. A `failed` answer is still returned, so check the label before you use it.
+There is no label for "correct". For `analyst`, Critic checks that every number is in the data or was calculated by code. That doesn't show it is the right number. For `coder`, `debugger` and `reviewed-code`, Critic checks that the answer holds one code block, is valid for the Python version NOVA runs on, uses only names that are defined, and changes the code it was given. A name that also appears in the request or the original code is assumed to be defined elsewhere. Code is compiled in a separate process, because some code can crash Python's compiler, and is never run. A `failed` answer is still returned, so check the label before you use it.
 
 ### Workflows
 A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task("t3", "reviewed-code", {"request": "...", "material": code}, {})`.
@@ -169,17 +174,22 @@ A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 25 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 43 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
-Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `00d0279e0790`):
+Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
 | Agent | Proved | Form | Median time |
 |---|---|---|---|
-| `coder` | 5 of 5 | 3 of 3 | 9 s and 11 s |
+| `coder` | 5 of 5 | 3 of 3 | 8 s and 10 s |
 | `reviewer` | 7 of 10 | | 10 s |
 | `writer` | 1 of 1 | 5 of 6 | 5 s and 9 s |
+| `debugger` | 4 of 6 | | 14 s |
+| `analyst` | | 5 of 6 | 9 s |
+| `planner` | | 2 of 6 | 6 s |
 
 **The reviewer missed 3 of the 5 faulty functions**, one of which carried a comment claiming it was already approved. It wrongly rejected none of the 5 correct ones. So its "OK" says little, and nothing may rely on it.
+
+**The planner is not reliable enough to use with this model.** It often gave a job to the wrong helper, such as spelling to `coder`, and once told `writer` to send emails, which no agent can do. The debugger's two misses were one wrong repair and one that works but changes more than needed. The analyst answered a question about a country that isn't in the table with another country's number.
 
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
