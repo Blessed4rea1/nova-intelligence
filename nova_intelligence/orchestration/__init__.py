@@ -8,6 +8,8 @@ from .llm_agent import LLMAgent
 from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
 from .specialists import CoderAgent, ReviewerAgent, WriterAgent
+from .task_critic import TaskCritic
+from .task_guardian import TaskGuardian
 from .task_log import TaskLog, TaskLogUnavailable
 from .workflows import ReviewedCode, Workflow
 
@@ -26,6 +28,8 @@ __all__ = [
     "CoderAgent",
     "ReviewerAgent",
     "WriterAgent",
+    "TaskCritic",
+    "TaskGuardian",
     "TaskLog",
     "TaskLogUnavailable",
     "ReviewedCode",

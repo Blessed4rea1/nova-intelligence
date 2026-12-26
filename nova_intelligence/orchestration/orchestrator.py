@@ -6,6 +6,8 @@ import time
 from .authority import ContextAuthority
 from .contracts import MAX_TIME_LIMIT_SECONDS, ExecutionContext, ExecutionResult, Task
 from .registry import AgentRegistry
+from .task_critic import TaskCritic
+from .task_guardian import TaskGuardian
 from .task_log import MissingTaskLog, TaskLog
 from .workflows import UnusableAnswer, Workflow
 
@@ -76,8 +78,11 @@ class Orchestrator:
 
     With a task log, every task is recorded before its agent runs and again when
     it ends, and every refusal is recorded. A task that can't be recorded does
-    not run. NovaRuntime always sets a task log and an authority; leaving either
-    out here skips that control.
+    not run. NovaRuntime always sets a task log, an authority, Guardian and Critic;
+    leaving one out here skips that control.
+
+    Guardian checks each task and each workflow step before it runs, and can only
+    refuse. Critic labels each successful answer with what code could prove.
 
     Each agent has a total time limit, which a task can shorten. When it runs
     out the caller gets TASK_TIMEOUT at once, and a later answer is discarded.
@@ -91,14 +96,20 @@ class Orchestrator:
     permissions of every step.
     """
 
-    def __init__(self, registry, authority=None, task_log=None, workflows=()):
+    def __init__(self, registry, authority=None, task_log=None, workflows=(),
+                 guardian=None, critic=None):
         if not isinstance(registry, AgentRegistry):
             raise TypeError("registry must be an AgentRegistry")
         if authority is not None and not isinstance(authority, ContextAuthority):
             raise TypeError("authority must be a ContextAuthority or None")
         if task_log is not None and not isinstance(task_log, (TaskLog, MissingTaskLog)):
             raise TypeError("task_log must be a TaskLog or None")
+        if guardian is not None and not isinstance(guardian, TaskGuardian):
+            raise TypeError("guardian must be a TaskGuardian or None")
+        if critic is not None and not isinstance(critic, TaskCritic):
+            raise TypeError("critic must be a TaskCritic or None")
         self.registry = registry
+        self._guardian, self._critic = guardian, critic
         self._authority = authority
         self._log = task_log
         self._workflows = {}
@@ -144,8 +155,9 @@ class Orchestrator:
     def workflow_names(self):
         return tuple(sorted(self._workflows))
 
-    def _execute(self, task, context, link=None):
-        """link marks a workflow's step, see TaskLog.started."""
+    def _execute(self, task, context, link=None, origin=None):
+        """For a workflow's step, link is its place in the log (see TaskLog.started)
+        and origin is the task the requester sent."""
         verified = self._authority is not None and self._authority.verify(context)
 
         if self._authority is not None and not verified:
@@ -166,6 +178,15 @@ class Orchestrator:
         if missing:
             return self._refuse(task, context, verified, "PERMISSION_DENIED",
                                 "Required permissions were not granted", missing, link)
+
+        if self._guardian is not None and workflow is None:  # its steps are checked
+            try:
+                refusal = self._guardian.check(
+                    self.registry.resolve(task.agent), task, origin)
+            except Exception:
+                refusal = ("GUARDIAN_FAILED", "Guardian could not check the task")
+            if refusal is not None:
+                return self._refuse(task, context, verified, *refusal, link=link)
 
         with self._overdue_lock:
             busy = any(self._overdue.get(self.registry.busy_group(a), 0) for a in agents)
@@ -217,7 +238,7 @@ class Orchestrator:
                 result = self._execute(
                     Task(task.task_id, agent, step_input, {},
                          min(left, MAX_TIME_LIMIT_SECONDS)), context,
-                    {"workflow_run": run, "step": number})
+                    {"workflow_run": run, "step": number}, task)
                 if not result.success:
                     return failure(result.error_code, "Step {} ({}) failed: {}".format(
                         number, agent, result.error_message or "no reason given")[:256])
@@ -231,9 +252,13 @@ class Orchestrator:
             return failure("WORKFLOW_FAILED", "The workflow failed")
         try:
             return ExecutionResult(task.task_id, task.agent, True, answer,
-                                   duration_ms=(time.perf_counter() - started) * 1000)
+                                   duration_ms=(time.perf_counter() - started) * 1000,
+                                   critic=self._assess(task, answer))
         except ValueError:
             return failure("WORKFLOW_FAILED", "The workflow gave an unsupported result")
+
+    def _assess(self, task, output):
+        return None if self._critic is None else self._critic.assess(task, output)
 
     def _run_limited(self, agent, task, context, limit, run):
         """Run the agent and record how it ended. run is None without a task log."""
@@ -309,4 +334,5 @@ class Orchestrator:
             error_code=result.error_code,
             error_message=result.error_message,
             duration_ms=elapsed,
+            critic=self._assess(task, result.output) if result.success else None,
         )

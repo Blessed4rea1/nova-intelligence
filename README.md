@@ -102,10 +102,33 @@ Each one has a single job, fixed instructions and its own permission. All use th
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - They don't call each other, use tools or change files. Only the orchestrator passes work on, in a workflow.
 
+### Guardian and Critic
+`NovaRuntime` always uses both. Neither asks a model, and no agent or workflow can change what they decide. They are separate from CIE's Guardian and Critic, which judge configuration changes.
+
+**Guardian** checks every task and every workflow step before it runs. It can only refuse, and each refusal is in the task log.
+
+| Result code | Meaning |
+|---|---|
+| `GUARDIAN_PROVIDER_CHANGED` | A workflow step would use a provider the requester didn't choose, even if they hold `llm:cloud` |
+| `GUARDIAN_SECRET_TO_CLOUD` | The input seems to hold a password, API key or private key and would go to a cloud provider |
+| `GUARDIAN_FAILED` | Guardian could not check the task, so it did not run |
+
+The secret check covers `llm` and the specialist agents. It recognises common shapes only, so don't rely on it to make private material safe to send.
+
+**Critic** labels every successful answer in `result.critic`, and the label is in the task log.
+
+| `status` | Meaning |
+|---|---|
+| `failed` | Code proved something wrong. `checks` says what |
+| `unproven` | It passed every check but may still be wrong |
+| `unchecked` | No check applies, as with prose, reviews and chat, or it could not be checked |
+
+There is no label for "correct". For `coder` and `reviewed-code`, Critic checks that the answer holds one code block, is valid for the Python version NOVA runs on, uses only names that are defined, and changes the code it was given. A name that also appears in the request or the original code is assumed to be defined elsewhere. Code is compiled in a separate process, because some code can crash Python's compiler, and is never run. A `failed` answer is still returned, so check the label before you use it.
+
 ### Workflows
 A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task("t3", "reviewed-code", {"request": "...", "material": code}, {})`.
 
-`reviewed-code` runs `coder`, then `reviewer`, then `coder` again only if the review reports a problem. **The review is advice and approves nothing.** The Coder's first answer always stands as the `response`. The output also holds the `review`, its `verdict` (`OK`, `PROBLEM` or none if unclear) and any revised code as a `suggestion`. NOVA doesn't choose between them, because it can't yet prove which is right. On `qwen2.5-coder:3b`, all 8 of the Coder's answers to the fixed questions passed, and the one suggestion made was wrong.
+`reviewed-code` runs `coder`, then `reviewer`, then `coder` again only if Critic or the review reports a problem. **The review is advice and approves nothing.** Without proof, the Coder's first answer stands as the `response`. A revision takes its place only if Critic proved the first answer faulty and finds nothing wrong with the revision. The old answer is then in `replaced`. The output also holds the `review`, its `verdict` (`OK`, `PROBLEM` or none if unclear) and any revised code as a `suggestion`. NOVA doesn't choose between a suggestion and the response, because it can't prove which is right. On `qwen2.5-coder:3b`, all 8 of the Coder's answers to the fixed questions passed, and the one suggestion made was wrong.
 
 - **No extra permissions.** Every step runs with the requester's own context. Nothing runs unless they have the permissions of every agent in the workflow.
 - **Fixed steps.** The orchestrator refuses any agent that isn't next in the workflow's list.

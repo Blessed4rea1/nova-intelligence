@@ -1,7 +1,8 @@
 """Tamper-evident record of every task the orchestrator handles.
 
 Uses the same hash chain and external anchor as CIE, in a database of its own.
-It records who asked, which agent, permissions, sizes, timing and result codes.
+It records who asked, which agent, permissions, sizes, timing, result codes and
+Critic's label.
 It never records task input, output, metadata or error messages.
 
 Task ids, request ids, unknown agent names and error codes are free text chosen
@@ -175,6 +176,7 @@ class TaskLog:
             "error_code": result.error_code and _identifier(result.error_code),
             "output_bytes": _size(result.output),
             "duration_ms": round(result.duration_ms, 3),
+            **({"critic": result.critic["status"]} if result.critic else {}),
         })
 
     def refused(self, task, context, verified, error_code, missing=(), link=None):

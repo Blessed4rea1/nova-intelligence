@@ -57,13 +57,15 @@ class TestReviewedCode(WorkflowBase):
     def test_no_problem_means_no_revision(self):
         result = self.go(DRAFT, OK)
         self.assertEqual(dict(result.output), {
-            "response": DRAFT, "review": OK, "verdict": "OK", "suggestion": None})
+            "response": DRAFT, "review": OK, "verdict": "OK", "suggestion": None,
+            "replaced": None})
         self.assertEqual((result.agent, len(self.local.sent)), ("reviewed-code", 2))
 
     def test_a_reported_problem_adds_a_suggestion_and_never_replaces_the_answer(self):
         result = self.go(DRAFT, PROBLEM, FIXED)
         self.assertEqual(dict(result.output), {
-            "response": DRAFT, "review": PROBLEM, "verdict": "PROBLEM", "suggestion": FIXED})
+            "response": DRAFT, "review": PROBLEM, "verdict": "PROBLEM", "suggestion": FIXED,
+            "replaced": None})
         _, review, revision = [m[1]["content"] for m in self.local.sent]
         self.assertIn("REQ", review)
         self.assertIn("1| def f():\n2|     return 1", review)
