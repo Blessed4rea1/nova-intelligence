@@ -16,6 +16,7 @@ from nova_intelligence.orchestration import (
 )
 from nova_intelligence.orchestration.specialists import SPECIALISTS
 from nova_intelligence.orchestration.task_log import MissingTaskLog
+from nova_intelligence.orchestration.workflows import WORKFLOWS
 from nova_intelligence.providers import ProviderRouter
 
 
@@ -82,7 +83,8 @@ class NovaRuntime:
 
         registry.seal()
         self._registry = registry
-        self._orchestrator = Orchestrator(registry, authority, task_log)
+        self._orchestrator = Orchestrator(
+            registry, authority, task_log, [workflow() for workflow in WORKFLOWS])
 
     @property
     def registry(self) -> AgentRegistry:
@@ -98,6 +100,11 @@ class NovaRuntime:
     def agent_names(self) -> Tuple[str, ...]:
         """Return the names of registered specialist agents."""
         return self._registry.names
+
+    @property
+    def workflow_names(self) -> Tuple[str, ...]:
+        """Return the names of the fixed workflows a task can ask for."""
+        return self._orchestrator.workflow_names
 
     def execute(
         self,

@@ -157,10 +157,13 @@ class TaskLog:
             "input_bytes": _size(task.input),
         }
 
-    def started(self, task, context, verified, time_limit):
-        """Record a task that is about to run. Returns the id of this run."""
+    def started(self, task, context, verified, time_limit, link=None):
+        """Record a task that is about to run. Returns the id of this run.
+
+        link: for a workflow's step, its number and the workflow's own run id.
+        """
         run = uuid.uuid4().hex  # task ids are chosen by callers and can repeat
-        self._write(STARTED, {"run": run, "time_limit_s": time_limit,
+        self._write(STARTED, {"run": run, "time_limit_s": time_limit, **(link or {}),
                               **self._describe(task, context, verified)})
         return run
 
@@ -174,9 +177,10 @@ class TaskLog:
             "duration_ms": round(result.duration_ms, 3),
         })
 
-    def refused(self, task, context, verified, error_code, missing=()):
+    def refused(self, task, context, verified, error_code, missing=(), link=None):
         self._write(REFUSED, {
             **self._describe(task, context, verified),
+            **(link or {}),
             "error_code": error_code,
             "missing_permissions": sorted(missing),
         })
@@ -200,7 +204,7 @@ class TaskLog:
 class MissingTaskLog:
     """Stands in when no log was supplied: nothing is recorded, so nothing runs."""
 
-    def started(self, *args):
+    def started(self, *args, **kwargs):
         raise TaskLogUnavailable("no task log was supplied")
 
     finished = refused = started

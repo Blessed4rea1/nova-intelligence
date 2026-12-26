@@ -9,6 +9,7 @@ from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
 from .specialists import CoderAgent, ReviewerAgent, WriterAgent
 from .task_log import TaskLog, TaskLogUnavailable
+from .workflows import ReviewedCode, Workflow
 
 __all__ = [
     "Agent",
@@ -27,4 +28,6 @@ __all__ = [
     "WriterAgent",
     "TaskLog",
     "TaskLogUnavailable",
+    "ReviewedCode",
+    "Workflow",
 ]
