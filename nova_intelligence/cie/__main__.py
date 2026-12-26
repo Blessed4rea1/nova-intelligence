@@ -3,6 +3,7 @@ import argparse
 import sqlite3
 import sys
 
+from .agent import KeywordNBAgent
 from .engine import CIE, CIEInspector, dumps
 from .integrity import AcknowledgementRequired
 from .migrate import DISCLOSURE, migrate_anchor
@@ -10,6 +11,7 @@ from .recover import DISCLOSURE as RECOVERY_DISCLOSURE
 from .recover import RESOLVE_DISCLOSURE, recover_anchor, resolve_staged_anchor
 
 DEFAULT_DB = "nova_cie.db"
+ROUTER_DB = "nova_router.db"
 READ_ONLY = ("status", "report", "verify")
 # command: (function, acknowledgement flag, disclosure, help)
 ANCHOR_COMMANDS = {
@@ -29,6 +31,9 @@ def build_parser():
         epilog="status, report and verify are read-only. The other commands write.")
     p.add_argument("--db", help=f"database path (default: {DEFAULT_DB}; "
                                 "the anchor commands require it to be given)")
+    p.add_argument("--agent", choices=("inquiry_router", "task_router"),
+                   default="inquiry_router", help="what to improve. task_router has its own "
+                                                  f"database (default: {ROUTER_DB})")
     p.add_argument("--accept-policy-change", action="store_true",
                    help="human acknowledgement that the Guardian policy changed "
                         "(cycle and rollback only)")
@@ -49,8 +54,15 @@ def build_parser():
     return p
 
 
-def inspect(cmd, db):
-    view = CIEInspector(db)
+def agent_class(name):
+    if name == KeywordNBAgent.NAME:
+        return KeywordNBAgent
+    from nova_intelligence.routing import AgentRouter  # which itself needs this package
+    return AgentRouter
+
+
+def inspect(cmd, db, agent_cls):
+    view = CIEInspector(db, agent_cls)
     try:
         if cmd != "verify":
             out = getattr(view, cmd)()
@@ -81,15 +93,15 @@ def inspect(cmd, db):
 
 
 def run(a):
-    db = a.db or DEFAULT_DB
+    db = a.db or (DEFAULT_DB if a.agent == KeywordNBAgent.NAME else ROUTER_DB)
     if a.cmd in READ_ONLY:
-        return inspect(a.cmd, db)
+        return inspect(a.cmd, db, agent_class(a.agent))
     if a.cmd in ANCHOR_COMMANDS:
         operation = ANCHOR_COMMANDS[a.cmd][0]
         print(dumps(operation(db, acknowledged=a.acknowledged, operator=a.operator,
                               reason=a.reason)))
         return 0
-    cie = CIE(db, accept_policy_change=a.accept_policy_change)
+    cie = CIE(db, agent_class(a.agent), accept_policy_change=a.accept_policy_change)
     try:
         if a.cmd == "cycle":
             for out in cie.run(a.n):

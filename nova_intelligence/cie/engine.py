@@ -4,13 +4,17 @@ import json
 import time
 
 from .agent import KeywordNBAgent
-from .benchmark import SEEDS, evaluate, generate, golden, paired_bootstrap, summarize
+from .benchmark import data_for, evaluate, paired_bootstrap, summarize
 from .guardian import Guardian, policy_for
 from .improve import Critic, ExperimentRunner, Proposer, find_weaknesses
 from .integrity import anchor_path_for, preflight
 from .registry import Registry
 from .store import ReadOnlyStore, Store
 from .telemetry import Telemetry
+
+
+# Fewer real outcomes than this say too little to act on.
+MIN_REAL_OUTCOMES = 20
 
 
 class DeploymentGate:
@@ -70,8 +74,8 @@ class CIEInspector:
         self.tel = Telemetry(store)
         self.guard = Guardian(store, policy_for(agent_cls), anchor_path=anchor_path_for(db_path))
         self.reg = Registry(store, self.guard)
-        self.train = generate(400, SEEDS["train"])
-        self.golden = golden()
+        self.data = data_for(agent_cls)
+        self.train, self.golden = self.data.train(), self.data.golden()
 
     @property
     def baseline_id(self):
@@ -82,7 +86,7 @@ class CIEInspector:
         no Proposer, experiment or Critic ever sees."""
         if self.reg.production(self.name) is None:
             raise RuntimeError("no production config: this database was never bootstrapped")
-        cases = generate(n, SEEDS["benchmark"])
+        cases = self.data.benchmark(n)
         integrity = self.guard.assess()
         base_id, cur_id = self.baseline_id, self.reg.production(self.name)
         rb = evaluate(self.cls(self.reg.get(base_id), self.train), cases)
@@ -99,7 +103,7 @@ class CIEInspector:
                                                      self.golden))["accuracy"],
                         "body": self.reg.get(cur_id)},
             "improvement": {"accuracy_delta": round(mean, 4), "ci95": [round(lo, 4), round(hi, 4)],
-                            "significant": lo > 0, "benchmark_n": n},
+                            "significant": lo > 0, "benchmark_n": len(cases)},
             "production_history": [(h["config_id"], h["reason"]) for h in self.reg.history(self.name)],
             "experiments": self.store.q("SELECT COUNT(*) n FROM experiments")[0]["n"],
             "audit_chain_valid": integrity.ok,
@@ -108,7 +112,9 @@ class CIEInspector:
 
     def status(self):
         cid = self.reg.production(self.name)
+        real = self.tel.metrics(self.name, cid, env="real")
         return {"production": cid, "status": self.reg.status(cid) if cid else None,
+                **({"real_outcomes": real} if real["n"] else {}),
                 "config": self.reg.get(cid) if cid else None,
                 "live_metrics": self.tel.metrics(self.name, cid),
                 "configs": self.store.q("SELECT id,status,note FROM configs ORDER BY version"),
@@ -123,6 +129,9 @@ class CIE(CIEInspector):
         needs_anchor = str(db_path) != ":memory:" and preflight(db_path)
         self._wire(Store(db_path), db_path, agent_cls)
         try:
+            others = self.store.q("SELECT 1 FROM configs WHERE agent<>? LIMIT 1", (self.name,))
+            if others:
+                raise RuntimeError("this database belongs to another agent")
             if needs_anchor:
                 self.guard.create_initial_anchor()
             self.guard.check_policy_pin(accept_policy_change)
@@ -130,7 +139,7 @@ class CIE(CIEInspector):
             self.store.close()
             raise
         self.runner = ExperimentRunner(self.store, self.tel, agent_cls, self.train,
-                                       generate(300, SEEDS["dev"]))
+                                       self.data.dev())
         # Move both seeds on with history. Otherwise every new process repeats the same
         # proposals, and reviews them on the same "fresh" data. Still reproducible.
         done = self.cycle_no() - 1
@@ -149,7 +158,7 @@ class CIE(CIEInspector):
     def monitor(self, cycle):
         cid = self.reg.production(self.name)
         rows = evaluate(self.cls(self.reg.get(cid), self.train),
-                        generate(self.live_batch, SEEDS["live"] + cycle))
+                        self.data.live(self.live_batch, cycle))
         self.tel.record(self.name, cid, "production", rows)
         return cid, summarize(rows)
 
@@ -166,6 +175,11 @@ class CIE(CIEInspector):
         base_id = self.reg.production(self.name)
         base = self.reg.get(base_id)
         weak = find_weaknesses(self.tel.metrics(self.name, base_id))
+        real = self.tel.metrics(self.name, base_id, env="real")
+        if real["n"]:
+            out["real_outcomes"] = {"n": real["n"], "accuracy": round(real["accuracy"], 4)}
+        if real["n"] >= MIN_REAL_OUTCOMES:
+            weak = find_weaknesses(real) + weak  # real use comes first
         out["weaknesses"] = [w["kind"] + (":" + w["category"] if "category" in w else "") for w in weak]
         if not weak:
             out["action"] = "no weaknesses found"

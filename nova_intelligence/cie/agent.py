@@ -57,7 +57,8 @@ class KeywordNBAgent:
         self.N = len(data)
         self.totals = {k: sum(v.values()) for k, v in self.counts.items()}
 
-    def predict(self, text):
+    def confidences(self, text):
+        """How likely each label is. They add up to 1."""
         a = self.c["alpha"]
         toks = self.tokens(text)
         scores = {}
@@ -67,6 +68,11 @@ class KeywordNBAgent:
                 math.log((cnt[t] + a) / den) for t in toks)
         m = max(scores.values())
         ex = {k: math.exp(v - m) for k, v in scores.items()}
-        best = max(ex, key=ex.get)
-        conf = ex[best] / sum(ex.values())
+        total = sum(ex.values())
+        return {k: v / total for k, v in ex.items()}
+
+    def predict(self, text):
+        found = self.confidences(text)
+        best = max(found, key=found.get)
+        conf = found[best]
         return (best if conf >= self.c["threshold"] else None), conf

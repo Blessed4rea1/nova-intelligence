@@ -1,5 +1,6 @@
 """Explicit application composition for NOVA INTELLIGENCE."""
 
+from dataclasses import replace
 from typing import Mapping, Optional, Tuple
 
 from nova_intelligence.alia import ALIAHTTPClient
@@ -20,6 +21,7 @@ from nova_intelligence.orchestration.specialists import SPECIALISTS
 from nova_intelligence.orchestration.task_log import MissingTaskLog
 from nova_intelligence.orchestration.workflows import WORKFLOWS
 from nova_intelligence.providers import ProviderRouter
+from nova_intelligence.routing import Route, TaskRouter
 
 
 class NovaRuntime:
@@ -53,6 +55,7 @@ class NovaRuntime:
         authority: Optional[ContextAuthority] = None,
         task_log: Optional[TaskLog] = None,
         time_limits: Optional[Mapping[str, float]] = None,
+        task_router: Optional[TaskRouter] = None,
     ) -> None:
         if not isinstance(provider_router, ProviderRouter):
             raise TypeError("provider_router must be a ProviderRouter")
@@ -71,6 +74,14 @@ class NovaRuntime:
             task_log = MissingTaskLog()
         elif not isinstance(task_log, TaskLog):
             raise TypeError("task_log must be a TaskLog or None")
+
+        if task_router is None:
+            task_router = TaskRouter()
+        elif not isinstance(task_router, TaskRouter):
+            raise TypeError("task_router must be a TaskRouter or None")
+        self._task_router = task_router
+        # General questions go to ALIA if it is connected.
+        self._assistant = "llm" if alia_client is None else "alia"
 
         agents = [LLMAgent(provider_router)]
         agents += [specialist(provider_router) for specialist in SPECIALISTS]
@@ -111,6 +122,27 @@ class NovaRuntime:
     def workflow_names(self) -> Tuple[str, ...]:
         """Return the names of the fixed workflows a task can ask for."""
         return self._orchestrator.workflow_names
+
+    def route(self, request: str) -> Route:
+        """Suggest an agent for a request. Nothing runs.
+
+        If ``agent`` is None the router is unsure: ask the user, offering
+        ``options``. Whoever sends the task still needs its permissions.
+        """
+        found = self._task_router.route(request)
+        return replace(found, agent=self._named(found.agent),
+                       options=tuple(map(self._named, found.options)))
+
+    def record_route(self, route: Route, chosen: str, task_id: str) -> None:
+        """Tell CIE which agent the user wanted, whether or not it was suggested."""
+        def label(name):
+            return "assistant" if name == self._assistant else name
+
+        self._task_router.record(replace(route, agent=label(route.agent)), label(chosen),
+                                 task_id)
+
+    def _named(self, label: Optional[str]) -> Optional[str]:
+        return self._assistant if label == "assistant" else label
 
     def execute(
         self,

@@ -5,7 +5,7 @@ import json
 import random
 import time
 
-from .benchmark import evaluate, generate, paired_bootstrap, summarize
+from .benchmark import data_for, evaluate, paired_bootstrap, summarize
 from .store import canon, sha
 
 
@@ -106,6 +106,10 @@ class ExperimentRunner:
 
 
 # ---------------------------------------------------------------- Critic
+def _wrong(rows):
+    return sum(not r["success"] and r["error"] is None for r in rows)
+
+
 class Critic:
     """Independent validator: own RNG, fresh held-out data each review, never
     told the Proposer's dev scores. Requires a statistically significant gain,
@@ -120,7 +124,7 @@ class Critic:
 
     def review(self, base_cfg, cand_cfg):
         seed = self.rng.randrange(10**6, 10**9)
-        cases = generate(self.n, seed)
+        cases = data_for(self.cls).fresh(self.n, seed)
         b, c = self.cls(base_cfg, self.train), self.cls(cand_cfg, self.train)
         rb, rc = evaluate(b, cases), evaluate(c, cases)
         mean, lo, hi = paired_bootstrap([r["success"] for r in rb], [r["success"] for r in rc],
@@ -131,6 +135,9 @@ class Critic:
         lat_ok = pc <= max(pb * self.lat_f, pb + 0.5)
         checks = {"significant": lo > 0, "effect": mean >= self.min_effect,
                   "regressions": len(regressions) <= self.max_reg, "latency": lat_ok}
+        if getattr(self.cls, "ASKS_WHEN_UNSURE", False):
+            # A wrong answer is worse than none, so a gain can't be bought with more of them.
+            checks["wrong"] = _wrong(rc) <= _wrong(rb)
         return {"passed": all(checks.values()), "checks": checks, "delta": round(mean, 4),
                 "ci95": [round(lo, 4), round(hi, 4)], "regressions": regressions,
                 "p95_ms": [round(pb, 4), round(pc, 4)], "n": self.n, "seed": seed}
