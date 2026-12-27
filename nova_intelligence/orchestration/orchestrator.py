@@ -5,72 +5,13 @@ import time
 
 from .authority import ContextAuthority
 from .contracts import MAX_TIME_LIMIT_SECONDS, ExecutionContext, ExecutionResult, Task
+from .limited_run import LimitedRun
 from .registry import AgentRegistry
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
 from .task_log import MissingTaskLog, TaskLog
+from .tools import PREFIX, ToolRunner
 from .workflows import UnusableAnswer, Workflow
-
-
-# Waiting in short steps keeps Ctrl+C working on Windows, where one long wait
-# can't be interrupted.
-WAIT_STEP_SECONDS = 0.25
-
-
-class _Run:
-    """One agent call in its own thread, which the caller may stop waiting for."""
-
-    def __init__(self, work, on_late):
-        self._work, self._on_late = work, on_late
-        self._lock = threading.Lock()
-        self._done, self._settled = threading.Event(), threading.Event()
-        self._result = self._error = None
-        self.abandoned = False
-        # A daemon thread, so an agent that never returns can't keep NOVA open.
-        self._thread = threading.Thread(target=self._main, daemon=True)
-
-    def _main(self):
-        try:
-            self._result = self._work()
-        except BaseException as exc:  # handed to the caller, see run()
-            self._error = exc
-        with self._lock:
-            self._done.set()
-            abandoned = self.abandoned
-        if abandoned:
-            self._settled.wait()  # the late record follows the timeout's own
-            self._on_late(self._result)
-
-    def run(self, seconds):
-        """Return the result, or None if time ran out and the run was abandoned."""
-        deadline = time.monotonic() + seconds
-        try:
-            try:
-                self._thread.start()
-            except RuntimeError:  # the system has no room for another thread
-                self._done.set()  # so nothing is running
-                raise
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0 or self._done.wait(min(left, WAIT_STEP_SECONDS)):
-                    break
-        except BaseException:  # Ctrl+C, even during start(): the agent is running
-            self.abandon()
-            raise
-        if self.abandon():
-            return None
-        if self._error is not None:
-            raise self._error
-        return self._result
-
-    def abandon(self):
-        """Stop waiting, unless the agent has already ended."""
-        with self._lock:
-            self.abandoned = not self._done.is_set()
-            return self.abandoned
-
-    def settle(self):
-        self._settled.set()
 
 
 class Orchestrator:
@@ -83,6 +24,10 @@ class Orchestrator:
 
     Guardian checks each task and each workflow step before it runs, and can only
     refuse. Critic labels each successful answer with what code could prove.
+
+    Only a workflow can use tools, as steps of its own that run between agents. An
+    agent never holds a tool, so one that has timed out can't start anything, and
+    waiting for a person's approval doesn't count towards any time limit.
 
     Each agent has a total time limit, which a task can shorten. When it runs
     out the caller gets TASK_TIMEOUT at once, and a later answer is discarded.
@@ -97,7 +42,7 @@ class Orchestrator:
     """
 
     def __init__(self, registry, authority=None, task_log=None, workflows=(),
-                 guardian=None, critic=None):
+                 guardian=None, critic=None, tools=None):
         if not isinstance(registry, AgentRegistry):
             raise TypeError("registry must be an AgentRegistry")
         if authority is not None and not isinstance(authority, ContextAuthority):
@@ -108,7 +53,10 @@ class Orchestrator:
             raise TypeError("guardian must be a TaskGuardian or None")
         if critic is not None and not isinstance(critic, TaskCritic):
             raise TypeError("critic must be a TaskCritic or None")
+        if tools is not None and not isinstance(tools, ToolRunner):
+            raise TypeError("tools must be a ToolRunner or None")
         self.registry = registry
+        self._tools = tools
         self._guardian, self._critic = guardian, critic
         self._authority = authority
         self._log = task_log
@@ -118,11 +66,25 @@ class Orchestrator:
                 raise TypeError("workflows must be Workflow objects")
             if workflow.NAME in self._workflows or registry.contains(workflow.NAME):
                 raise ValueError("Name already in use: {}".format(workflow.NAME))
-            if not workflow.AGENTS or not all(map(registry.contains, workflow.AGENTS)):
-                raise ValueError("{} needs registered agents".format(workflow.NAME))
+            if not workflow.AGENTS or not all(map(self._available, workflow.AGENTS)):
+                raise ValueError("{} needs registered agents and tools".format(workflow.NAME))
             self._workflows[workflow.NAME] = workflow
         self._overdue = {}  # busy group -> abandoned runs that have not ended
         self._overdue_lock = threading.Lock()
+
+    def _available(self, step):
+        """Whether a workflow's step names a registered agent or tool."""
+        if step.startswith(PREFIX):
+            return self._tools is not None and step in self._tools.names
+        return self.registry.contains(step)
+
+    def _permissions(self, step):
+        return ({step} if step.startswith(PREFIX)
+                else self.registry.required_permissions(step))
+
+    def _time_limit(self, step):
+        return (self._tools.time_limit(step) if step.startswith(PREFIX)
+                else self.registry.time_limit(step))
 
     @staticmethod
     def _failure(task, error_code, error_message, duration_ms=0.0):
@@ -168,11 +130,11 @@ class Orchestrator:
         workflow = self._workflows.get(task.agent)
         agents = (task.agent,) if workflow is None else workflow.AGENTS
 
-        if not self.registry.contains(agents[0]):
+        if workflow is None and not self.registry.contains(task.agent):
             return self._refuse(task, context, verified, "AGENT_NOT_FOUND",
                                 "Requested agent is not registered", link=link)
 
-        required = frozenset().union(*map(self.registry.required_permissions, agents))
+        required = frozenset().union(*map(self._permissions, agents))
         missing = required.difference(context.permissions)
 
         if missing:
@@ -196,7 +158,7 @@ class Orchestrator:
                                 "The agent, or another using the same model, is "
                                 "still finishing a task that timed out", link=link)
 
-        limit = sum(map(self.registry.time_limit, agents))
+        limit = sum(map(self._time_limit, agents))
         if task.time_limit is not None:
             limit = min(limit, task.time_limit)
 
@@ -235,10 +197,14 @@ class Orchestrator:
                 left = limit - (time.perf_counter() - started)
                 if left <= 0:
                     return failure("TASK_TIMEOUT", "The workflow passed its time limit")
-                result = self._execute(
-                    Task(task.task_id, agent, step_input, {},
-                         min(left, MAX_TIME_LIMIT_SECONDS)), context,
-                    {"workflow_run": run, "step": number}, task)
+                step = Task(task.task_id, agent, step_input, {},
+                            min(left, MAX_TIME_LIMIT_SECONDS))
+                link = {"workflow_run": run, "step": number}
+                if agent.startswith(PREFIX):
+                    result, waited = self._tools.run_step(step, context, link)
+                    started += waited  # a person's thinking time isn't the workflow's
+                else:
+                    result = self._execute(step, context, link, task)
                 if not result.success:
                     return failure(result.error_code, "Step {} ({}) failed: {}".format(
                         number, agent, result.error_message or "no reason given")[:256])
@@ -271,7 +237,7 @@ class Orchestrator:
             finally:
                 self._count_overdue(task.agent, -1)
 
-        call = _Run(lambda: self._run(agent, task, context), late)
+        call = LimitedRun(lambda: self._run(agent, task, context), late)
         started = time.perf_counter()
         try:
             try:

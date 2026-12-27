@@ -4,16 +4,18 @@ from .agent import Agent
 from .alia_agent import ALIAAgent
 from .authority import ContextAuthority, UnknownPrincipalError
 from .contracts import ExecutionContext, ExecutionResult, Task
+from .files import ReadFile
 from .llm_agent import LLMAgent
 from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
 from .specialists import (AnalystAgent, CoderAgent, DebuggerAgent, PlannerAgent,
-                          ReviewerAgent, WriterAgent)
+                          ReaderAgent, ReviewerAgent, WriterAgent)
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
 from .task_log import TaskLog, TaskLogUnavailable
-from .tools import ApprovalRequest, Tool, ToolRegistry, ToolRunner, ask_at_terminal
-from .workflows import ReviewedCode, Workflow
+from .tools import (ApprovalRequest, Tool, ToolRefused, ToolRegistry, ToolRunner,
+                    ask_at_terminal)
+from .workflows import ReadDocument, ReviewedCode, Workflow
 
 __all__ = [
     "Agent",
@@ -39,6 +41,10 @@ __all__ = [
     "TaskLogUnavailable",
     "ApprovalRequest",
     "Tool",
+    "ToolRefused",
+    "ReadFile",
+    "ReadDocument",
+    "ReaderAgent",
     "ToolRegistry",
     "ToolRunner",
     "ask_at_terminal",

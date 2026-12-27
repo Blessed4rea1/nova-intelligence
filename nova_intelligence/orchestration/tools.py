@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from .authority import ContextAuthority
 from .contracts import ExecutionContext, ExecutionResult, Task, validate_time_limit
-from .orchestrator import _Run
+from .limited_run import LimitedRun
 from .registry import RegistrySealedError
 from .task_log import TaskLog, _size
 
@@ -34,6 +34,11 @@ FIELD_TYPES = (str, int, bool)
 MAX_INPUT_BYTES = 100_000
 MAX_OUTPUT_BYTES = 1_000_000
 APPROVAL_SECONDS = 300.0  # a later yes may be to something the person has forgotten
+
+
+class ToolRefused(Exception):
+    """A tool won't do this. Its message is shown to the requester, so it must hold
+    nothing private."""
 
 
 class Tool(ABC):
@@ -46,13 +51,19 @@ class Tool(ABC):
     NEEDS_APPROVAL = True
     TIME_LIMIT = 30.0
 
+    def check(self, args: dict) -> dict:
+        """Look at the input before anyone is asked. Return the exact input to show
+        and run, such as a file's real path, or raise ToolRefused. Change nothing."""
+        return args
+
     @abstractmethod
     def run(self, args: dict) -> Any:
-        """Do it, and return JSON-compatible data."""
+        """Do it, and return JSON-compatible data. Raise ToolRefused to give a reason."""
 
 
 @dataclass(frozen=True)
 class _Entry:
+    check: Callable
     run: Callable
     description: str
     fields: Mapping
@@ -92,7 +103,7 @@ class ToolRegistry:
             raise ValueError("FIELDS must map field names to str, int or bool")
         if not isinstance(tool.NEEDS_APPROVAL, bool):
             raise ValueError("NEEDS_APPROVAL must be True or False")
-        self._tools[name] = _Entry(tool.run, tool.DESCRIPTION, dict(tool.FIELDS),
+        self._tools[name] = _Entry(tool.check, tool.run, tool.DESCRIPTION, dict(tool.FIELDS),
                                    tool.NEEDS_APPROVAL, validate_time_limit(tool.TIME_LIMIT))
         return name
 
@@ -169,8 +180,24 @@ class ToolRunner:
         self._lock = threading.Lock()
         self._asking = threading.Lock()  # one question at a time, so answers can't mix
 
+    @property
+    def names(self):
+        return self._registry.names
+
+    def time_limit(self, name):
+        return self._registry.get(name).time_limit
+
     def execute(self, task, context):
         """Run the tool named by ``task.agent`` (``tool:<name>``) with ``task.input``."""
+        return self.run_step(task, context)[0]
+
+    def run_step(self, task, context, link=None):
+        """The same, for a workflow. Returns the result and the seconds spent waiting
+        for a person. link is the step's place in the log (see TaskLog.started)."""
+        waited = [0.0]
+        return self._execute(task, context, link or {}, waited), waited[0]
+
+    def _execute(self, task, context, link, waited):
         if not isinstance(task, Task):
             raise TypeError("task must be a Task")
         if not isinstance(context, ExecutionContext):
@@ -182,7 +209,7 @@ class ToolRunner:
 
         def refuse(code, message, missing=()):
             try:
-                self._log.refused(task, context, verified, code, missing)
+                self._log.refused(task, context, verified, code, missing, link)
             except Exception as exc:
                 message += " (not recorded: {})".format(type(exc).__name__)
             return _failure(task, code, message)
@@ -202,8 +229,18 @@ class ToolRunner:
             return refuse("TOOL_INPUT_INVALID", problem)
         if self._busy(task.agent):
             return refuse(*BUSY)
+        try:
+            args = dict(entry.check(dict(args)))
+        except ToolRefused as exc:
+            return refuse("TOOL_REFUSED", str(exc))
+        except Exception:
+            return refuse("TOOL_INPUT_INVALID", "The input could not be checked")
+        problem = _input_problem(entry.fields, args)
+        if problem:
+            return refuse("TOOL_INPUT_INVALID", problem)
 
         if entry.needs_approval:
+            asked = time.monotonic()
             try:
                 refusal = self._refusal(ApprovalRequest(
                     task.agent, entry.description, MappingProxyType(dict(args)),
@@ -211,6 +248,7 @@ class ToolRunner:
             except BaseException:  # Ctrl+C at the question
                 refuse("APPROVAL_FAILED", "The question was interrupted")
                 raise
+            waited[0] = time.monotonic() - asked
             if refusal:
                 return refuse(*refusal)
             if self._busy(task.agent):  # it may have timed out during the question
@@ -220,7 +258,7 @@ class ToolRunner:
         try:
             run = self._log.started(
                 task, context, verified, limit,
-                {"approval": "given" if entry.needs_approval else "not_needed"})
+                {**link, "approval": "given" if entry.needs_approval else "not_needed"})
         except Exception as exc:
             return _failure(task, "TASK_LOG_UNAVAILABLE", "The tool was not run because it "
                             "could not be recorded ({})".format(type(exc).__name__))
@@ -259,6 +297,8 @@ class ToolRunner:
         def work():
             try:
                 output = entry.run(args)
+            except ToolRefused as exc:
+                return _failure(task, "TOOL_REFUSED", str(exc), elapsed())
             except BaseException as exc:  # even sys.exit(). Its message may be private
                 return _failure(task, "TOOL_FAILED", "The tool failed ({})".format(
                     type(exc).__name__), elapsed())
@@ -282,7 +322,7 @@ class ToolRunner:
             finally:
                 self._count_overdue(task.agent, -1)
 
-        call = _Run(work, late)
+        call = LimitedRun(work, late)
         try:
             try:
                 result = call.run(limit)

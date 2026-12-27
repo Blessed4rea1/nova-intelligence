@@ -158,7 +158,22 @@ class AnalystAgent(SpecialistAgent):
         return material + ("\n\nFACTS\n" + "\n".join(found) if found else "")
 
 
-# The only steps a plan may use: every other specialist, and the workflow.
+class ReaderAgent(SpecialistAgent):
+    """Answers a question from a document and quotes the words it relied on."""
+
+    NAME = "reader"
+    REQUIRED_PERMISSIONS = frozenset({"agent:reader"})
+    INSTRUCTIONS = (
+        "You answer a question about a document, using only the document.\n"
+        "- Answer in at most three sentences.\n"
+        "- Then add one last line that starts with QUOTE: and copies, word for word, the "
+        "one sentence or line of the document that shows the answer.\n"
+        "- If the document does not hold the answer, reply only with [missing: what is "
+        "needed]. Do not guess."
+    )
+
+
+# The only steps a plan may use: every specialist that needs no file, and the workflow.
 PLAN_STEPS = {
     "coder": "writes or edits Python code",
     "reviewer": "looks for mistakes in code",
@@ -216,4 +231,4 @@ class PlannerAgent(SpecialistAgent):
 
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
-               PlannerAgent)
+               PlannerAgent, ReaderAgent)

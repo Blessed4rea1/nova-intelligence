@@ -1,7 +1,7 @@
 """Explicit application composition for NOVA INTELLIGENCE."""
 
 from dataclasses import replace
-from typing import Mapping, Optional, Tuple
+from typing import Callable, Mapping, Optional, Tuple
 
 from nova_intelligence.alia import ALIAHTTPClient
 from nova_intelligence.orchestration import (
@@ -16,9 +16,12 @@ from nova_intelligence.orchestration import (
     TaskCritic,
     TaskGuardian,
     TaskLog,
+    ToolRegistry,
+    ToolRunner,
 )
 from nova_intelligence.orchestration.specialists import SPECIALISTS
 from nova_intelligence.orchestration.task_log import MissingTaskLog
+from nova_intelligence.orchestration.tools import PREFIX
 from nova_intelligence.orchestration.workflows import WORKFLOWS
 from nova_intelligence.providers import ProviderRouter
 from nova_intelligence.routing import Route, TaskRouter
@@ -43,6 +46,10 @@ class NovaRuntime:
     ``time_limits`` maps agent names to seconds and replaces their defaults.
     A task can ask for less time than its agent's limit, never more.
 
+    ``tools`` is a sealed registry, used only by workflows that need one, and
+    ``ask`` puts each approval to a person (see ToolRunner). They need an authority
+    and a task log. A workflow whose tools are missing is left out.
+
     The agent registry is sealed once composition finishes. This runtime
     does not start processes, authenticate clients, close dependencies,
     or execute CIE improvement cycles.
@@ -56,6 +63,8 @@ class NovaRuntime:
         task_log: Optional[TaskLog] = None,
         time_limits: Optional[Mapping[str, float]] = None,
         task_router: Optional[TaskRouter] = None,
+        tools: Optional[ToolRegistry] = None,
+        ask: Optional[Callable] = None,
     ) -> None:
         if not isinstance(provider_router, ProviderRouter):
             raise TypeError("provider_router must be a ProviderRouter")
@@ -64,6 +73,10 @@ class NovaRuntime:
             alia_client, ALIAHTTPClient
         ):
             raise TypeError("alia_client must be an ALIAHTTPClient or None")
+
+        # ToolRunner refuses a missing authority or log.
+        runner = None if tools is None else ToolRunner(tools, authority, task_log, ask)
+        names = () if runner is None else runner.names
 
         if authority is None:
             authority = ContextAuthority({})
@@ -100,8 +113,10 @@ class NovaRuntime:
         registry.seal()
         self._registry = registry
         self._orchestrator = Orchestrator(
-            registry, authority, task_log, [workflow() for workflow in WORKFLOWS],
-            TaskGuardian(), TaskCritic())
+            registry, authority, task_log, [
+                workflow() for workflow in WORKFLOWS
+                if all(step in names for step in workflow.AGENTS if step.startswith(PREFIX))],
+            TaskGuardian(), TaskCritic(), runner)
 
     @property
     def registry(self) -> AgentRegistry:

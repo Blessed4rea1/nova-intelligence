@@ -1,7 +1,10 @@
-"""python -m nova_intelligence "your request" [--file FILE]
+"""python -m nova_intelligence "your request" [--file FILE | --read FILE]
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
+
+With --read, NOVA opens the file itself, once you approve it, and Document Reader
+answers from it. Unlike --file, the file can be longer than the model can take.
 """
 
 import argparse
@@ -13,8 +16,10 @@ import time
 import uuid
 
 from nova_intelligence.cie.engine import CIE
-from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
+from nova_intelligence.orchestration import (ContextAuthority, ReadFile, Task, TaskLog,
+                                             ToolRegistry, ask_at_terminal)
 from nova_intelligence.orchestration.specialists import MAX_INPUT_BYTES
+from nova_intelligence.orchestration.workflows import ReadDocument
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -27,10 +32,11 @@ AGENTS = {
     "writer": "writes or edits text",
     "llm": "answers general questions",
 }
-# Whoever is at the keyboard may use these agents, and nothing else: no cloud
-# model, no Planner and no ALIA.
+# Whoever is at the keyboard may use these agents and --read, and nothing else: no
+# cloud model, no Planner and no ALIA.
 USER = "local-user"
-POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]}
+POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
+          + ["tool:read_file", "agent:reader"]}
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
 LABELS = {
@@ -155,13 +161,41 @@ def present(result):
     return 0
 
 
+def read_document(args, ask, provider):
+    request = args.request if args.request is not None else ask("What do you want to know? ")
+    check_input(request, None)
+    if len(request.encode("utf-8")) > ReadDocument.MAX_REQUEST_BYTES:
+        raise Problem("the question is over {:,} bytes".format(ReadDocument.MAX_REQUEST_BYTES))
+    try:
+        tools = ToolRegistry()
+        tools.register(ReadFile(args.folder or ["."]))
+        tools.seal()
+    except ValueError as exc:
+        raise Problem("{}. Use --folder to choose where NOVA may read".format(exc)) from exc
+    authority = ContextAuthority(POLICY)
+    with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
+        runtime = NovaRuntime(ProviderRouter({"ollama": provider}), authority=authority,
+                              task_log=log, tools=tools,
+                              ask=lambda request: ask_at_terminal(request, ask))
+        task = Task("read-" + uuid.uuid4().hex[:12], ReadDocument.NAME,
+                    {"request": request, "path": os.path.abspath(args.read)}, {})
+        result = runtime.execute(task, authority.issue(USER))
+        code = present(result)
+        if result.success and not result.output["complete"]:
+            print("The file is long, so the model saw only the parts that share the most "
+                  "words with your question.\nThe answer may miss something.")
+        return code
+
+
 def handle(args, ask, provider):
+    if not os.path.isdir(args.data):
+        raise Problem("{} is not a folder".format(args.data))
+    if args.read is not None:
+        return read_document(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
     check_input(request, material)
-    if not os.path.isdir(args.data):
-        raise Problem("{} is not a folder".format(args.data))
 
     authority = ContextAuthority(POLICY)
     with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
@@ -187,7 +221,13 @@ def main(argv=None, ask=input, provider=None):
         prog="python -m nova_intelligence",
         description="Ask NOVA. It suggests an agent and runs it only after you confirm.")
     parser.add_argument("request", nargs="?", help="asked for if you leave it out")
-    parser.add_argument("--file", help="a UTF-8 text file to work on, such as code or a table")
+    files = parser.add_mutually_exclusive_group()
+    files.add_argument("--file", help="a UTF-8 text file to work on, such as code or a table")
+    files.add_argument("--read", metavar="FILE",
+                       help="a document to answer from. NOVA opens it after you approve")
+    parser.add_argument("--folder", action="append",
+                        help="where --read may look (default: the current folder). Repeat "
+                             "it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",
                         help="where nova_tasks.db and nova_router.db are kept")

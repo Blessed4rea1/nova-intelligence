@@ -10,7 +10,8 @@ from unittest import mock
 
 from nova_intelligence.orchestration import (AgentRegistry, ApprovalRequest, ContextAuthority,
                                              ExecutionContext, Orchestrator, RegistrySealedError,
-                                             Task, TaskLog, Tool, ToolRegistry, ToolRunner,
+                                             Task, TaskLog, Tool, ToolRefused, ToolRegistry,
+                                             ToolRunner,
                                              ask_at_terminal)
 from nova_intelligence.orchestration import tools
 
@@ -218,6 +219,42 @@ class TestApproval(Base):
 
     def test_tools_need_approval_unless_they_say_otherwise(self):
         self.assertIs(Tool.NEEDS_APPROVAL, True)
+
+
+class TestCheck(Base):
+    """A tool may look at its input before anyone is asked."""
+
+    def with_check(self, check):
+        self.send.check = check
+        seen = []
+        return self.call(self.runner(lambda r: seen.append(dict(r.args)) or True)), seen
+
+    def test_what_it_returns_is_what_is_shown_and_run(self):
+        real = {**INPUT, "to": "the real name"}
+        result, seen = self.with_check(lambda args: real)
+        self.assertTrue(result.success)
+        self.assertEqual((seen, self.send.ran), ([real], [real]))
+
+    def test_a_refusal_gives_its_reason_and_nobody_is_asked(self):
+        def check(args):
+            raise ToolRefused("not that one")
+
+        result, seen = self.with_check(check)
+        self.assertEqual((result.error_message, seen), ("not that one", []))
+        self.refused(result, "TOOL_REFUSED")
+
+    def test_a_broken_check_stops_the_call(self):
+        for check in (mock.Mock(side_effect=ValueError(SECRET)), lambda args: None,
+                      lambda args: {"to": "x"}, lambda args: {**args, "count": "2"}):
+            result, seen = self.with_check(check)
+            self.assertEqual((result.error_code, seen), ("TOOL_INPUT_INVALID", []))
+            self.assertNotIn(SECRET, result.error_message)
+        self.assertEqual(self.send.ran, [])
+
+    def test_a_refusal_while_running_gives_its_reason(self):
+        self.send.action = mock.Mock(side_effect=ToolRefused("too big"))
+        result = self.call(self.runner())
+        self.assertEqual((result.error_code, result.error_message), ("TOOL_REFUSED", "too big"))
 
 
 class TestTerminal(unittest.TestCase):
