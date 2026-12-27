@@ -12,6 +12,7 @@ from .specialists import (AnalystAgent, CoderAgent, DebuggerAgent, PlannerAgent,
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
 from .task_log import TaskLog, TaskLogUnavailable
+from .tools import ApprovalRequest, Tool, ToolRegistry, ToolRunner, ask_at_terminal
 from .workflows import ReviewedCode, Workflow
 
 __all__ = [
@@ -36,6 +37,11 @@ __all__ = [
     "TaskGuardian",
     "TaskLog",
     "TaskLogUnavailable",
+    "ApprovalRequest",
+    "Tool",
+    "ToolRegistry",
+    "ToolRunner",
+    "ask_at_terminal",
     "ReviewedCode",
     "Workflow",
 ]

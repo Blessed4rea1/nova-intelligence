@@ -210,6 +210,42 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
+### Tools and approvals
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **NOVA has no real tools yet, and no agent can ask for one:** this is the control they will all go through.
+
+```python
+class Send(Tool):
+    NAME = "send"                       # needs the permission tool:send
+    DESCRIPTION = "Sends a message"     # shown to the person who approves it
+    FIELDS = {"to": str, "text": str}   # exactly these fields; str, int or bool
+    def run(self, args): ...
+
+registry = ToolRegistry()
+registry.register(Send())
+registry.seal()
+runner = ToolRunner(registry, authority, log, ask=ask_at_terminal)
+result = runner.execute(Task("t1", "tool:send", {"to": "Sam", "text": "Hi"}, {}), context)
+```
+
+Before a tool runs, the runner checks the sealed context, the tool's own permission and its input. Then it asks you.
+
+- **Every tool needs approval** unless its class sets `NEEDS_APPROVAL = False`. Do that only for a tool that changes nothing and sends nothing out.
+- **An approval covers one exact action, once.** There is no approval token to copy. The runner asks, then runs its own copy of what you saw. Doing the same thing again asks again.
+- **You see the whole input.** Nothing is shortened, and line breaks, control characters and text-direction marks appear as codes, so text can't disguise itself.
+- **`ask_at_terminal` wants a new 4-digit code each time**, so neither Enter nor text pasted beforehand can approve. Another interface can supply its own `ask`, which must return `True`.
+- **Anything else means no:** another answer, an error, Ctrl+C, nobody to ask, or a yes after 5 minutes.
+- **Calls are recorded in the task log** as agent `tool:<name>`, with whether approval was given but without the input or result. A call that can't be recorded doesn't run.
+
+| Result code | Meaning |
+|---|---|
+| `TOOL_NOT_FOUND`, `TOOL_INPUT_INVALID` | No such tool, or its input doesn't match its fields. You weren't asked and nothing ran |
+| `APPROVAL_DENIED`, `APPROVAL_EXPIRED`, `APPROVAL_FAILED`, `APPROVAL_UNAVAILABLE` | It wasn't approved, so nothing ran |
+| `TOOL_FAILED`, `TOOL_RESULT_INVALID` | The tool started and may have changed something. Check before you repeat it |
+| `TOOL_TIMEOUT` | The tool passed its limit and may still finish |
+| `TOOL_BUSY` | An earlier call that timed out hasn't ended, so this one did not run |
+
+**This isn't a sandbox.** A tool's code runs inside NOVA with all of NOVA's access, so register only tools you trust.
+
 ### Task log
 Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.
 
