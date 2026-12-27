@@ -126,7 +126,8 @@ class AskTests(unittest.TestCase):
                           "agent:reviewer", "agent:writer",
                           "tool:read_file", "agent:reader",  # for --read
                           "tool:change_file", "agent:editor", "tool:undo_change",
-                          "agent:tester", "tool:run_tests"})  # for --test
+                          "agent:tester", "tool:run_tests",  # for --test
+                          "agent:operator", "tool:run_command"})  # for --operate
 
     # --- what is sent and kept ------------------------------------------------
 

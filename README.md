@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, and only `--test` runs code, in a sandbox.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
@@ -78,6 +78,19 @@ python -m nova_intelligence --test C:\Users\you\code\prices.py --folder C:\Users
 The model writes a few tests for the file and NOVA runs them in a sandbox, cut off from your files and the network. NOVA asks twice, with a new code each time: to read the file, then to run the code and tests, which it shows in full. Your file is never changed. Add a request in quotes to say what the code should do.
 
 **Neither result is proof.** A pass means the code did what the model's tests expect, and they may miss the mistake. A failure means either the code or the test is wrong, so look at the line shown. The file can be at most about 1,800 bytes and must work on its own, with only Python's standard library. It can take up to two minutes. Windows only. See [Running code](#running-code).
+
+### Ask about this computer or a Git project
+```bash
+python -m nova_intelligence "Show the last 5 commits" --operate --folder C:\Users\you\code\project
+```
+
+The model picks one command from a short fixed list. NOVA shows you the exact command and runs it only if you type the code. You then see Git's or Windows' own output. The model never sees it, so nothing in it can steer the model.
+
+- **Git:** changed files, exact changes, recent commits, one commit, and branches. `--folder` must be the project's top folder.
+- **Windows:** free disk space, memory, the programs using most memory, the Windows version and last start, running services, and open ports.
+- **Nothing on the list changes anything**, and there is no GitHub access. Asked to push, delete or stop something, NOVA has no command for it. The model may then pick a harmless one, so read what NOVA says it will show.
+
+Windows only, with Git for Windows installed for all users. See [Running commands](#running-commands).
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
@@ -142,9 +155,10 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `reader` | `agent:reader` | Answers a question from a document and quotes it |
 | `editor` | `agent:editor` | Rewrites a small file with one change |
 | `tester` | `agent:tester` | Writes tests for a Python file |
+| `operator` | `agent:operator` | Picks one command from a fixed list |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
-- **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. For `tester` it is 1,800. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
+- **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. For `tester` it is 1,800, and for `operator` 1,000. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
 - **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - **Code does the Analyst's arithmetic.** For a comma or tab-separated table with a header, NOVA works out totals, averages, highest, lowest and group totals, and gives them to the model.
@@ -220,7 +234,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 58 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 63 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -243,10 +257,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **`tester`** was added on 27 December with three questions of its own, in set `f263ee8070c3`: 3 of 3 (form), median 39 s. That shows only that the tests were usable. In a separate trial, its tests for six small files were run in the sandbox against a correct and a broken version. They noticed 5 of the 6 broken versions, and wrongly failed 1 of the 6 correct ones by expecting something the code never promised.
 
+**`operator`** was added on 27 December with five questions of its own, in set `69f2e6e43a72`: 4 of 5 (proved), median 3 s. Asked to delete old branches, it chose to list them. In a separate trial of 24 requests, all 16 that a listed command can answer got a suitable one. Of the 8 that none can, 7 ran nothing and one again chose to list branches. Three of those 7 were stopped by NOVA's list, not by the model, which had made up `git_commit`, `git_push` and `git_reset --hard`.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange` and `RunTests`.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests` and `RunCommand`.
 
 ```python
 class Send(Tool):
@@ -327,6 +343,25 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 - **What it can still do:** read Windows' own files and most installed programs, though it has nowhere to send them. It can also pass the disk limit briefly, because NOVA measures the folder 20 times a second. A flaw in Windows itself could let code out, so don't use it to study malware.
 - **What doesn't work inside:** other packages, your own modules, `ctypes`, `ssl`, windows and starting programs.
 - **What it leaves behind:** nothing. Each run uses a temporary copy of Python (28 MB) in `.nova-sandbox` in the `--data` folder, and a temporary container registered with Windows. If NOVA is killed, or Windows won't let go of a file, they stay until the next run at least 10 minutes later.
+
+### Running commands
+`RunCommand(folder)` runs one command from the fixed list in `command_list.py`. The `operate` workflow has `operator` pick it: `Task("t7", "operate", {"request": "..."}, {})`. It needs `agent:operator` and `tool:run_command`.
+
+- **The model never writes a command.** It names one, and a few take a value, such as a number from 1 to 50 or a commit's id. NOVA's code checks both and builds the rest.
+- **You approve every command**, and see it exactly as it will run.
+- **Windows holds it back too**, because a project's own settings can tell Git to start other programs. The process gets the lowest trust level, no special privileges and a limit of one process. NOVA asks Windows to confirm this before the command starts.
+
+| The command can't | Because |
+|---|---|
+| Change your files or settings, or stop a program | Windows refuses this to a process of low trust |
+| Start another program | It is limited to one process |
+| Open a network path such as `\\server\share`, which can offer that server your Windows login | Those names are hidden from it. This uses a Windows function that Microsoft doesn't document, so if it fails, nothing is run |
+| Read NOVA's keys | It gets a few harmless environment values and none of NOVA's open files |
+| Run on | It is stopped after 20 seconds, 512 MB of memory or 64 KB of output |
+
+- **It isn't cut off like the sandbox.** It can read what you can read, and an ordinary internet connection isn't blocked, though nothing on the list makes one. It can also write to the few places Windows keeps for low-trust programs. So the list must hold only commands that look.
+- **A result that looks like it holds a password or key is not shown.** This can't recognise every secret, and it refuses some harmless results.
+- **Projects without a `.git` folder of their own**, such as submodules and linked worktrees, are refused.
 
 ### Task log
 Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.

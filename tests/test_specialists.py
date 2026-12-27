@@ -28,6 +28,8 @@ class Recorder(ChatProvider):
             return "<file>\nedited\n</file>"
         if "unittest.TestCase" in messages[0]["content"]:  # so does the tester
             return "```python\npass\n```"
+        if "COMMAND:" in messages[0]["content"]:  # and the operator
+            return "COMMAND: memory"
         return "1. coder: an answer that is also a plan"
 
 

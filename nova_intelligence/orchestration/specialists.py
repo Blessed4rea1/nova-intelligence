@@ -9,6 +9,7 @@ not make that impossible, so an answer is a draft and never a decision.
 import hashlib
 import re
 
+from .command_list import COMMANDS, value_for
 from .llm_agent import InputTooLong, LLMAgent, UnusableAnswer
 from .tables import facts
 
@@ -225,6 +226,45 @@ class TesterAgent(SpecialistAgent):
         return {"tests": blocks[0]}
 
 
+class OperatorAgent(SpecialistAgent):
+    """Picks one command from NOVA's fixed list. It can't write one, and a person still
+    has to approve it."""
+
+    NAME = "operator"
+    REQUIRED_PERMISSIONS = frozenset({"agent:operator"})
+    MAX_INPUT_BYTES = 1000
+    INSTRUCTIONS = (
+        "You pick the one command that answers a request about this computer or its Git "
+        "project. These are all the commands there are:\n"
+        + "".join("- {}: {}{}\n".format(
+            name, c.about, ". VALUE is " + c.value_about if c.value else "")
+            for name, c in COMMANDS.items()) +
+        "They only look. None can change, delete, install, send, stop or start anything. If "
+        "the request asks for that, or no command fits, the command is none.\n"
+        "Reply with exactly two lines:\n"
+        "COMMAND: a name from the list, or none\n"
+        "VALUE: the value if the request gives one, or none"
+    )
+
+    def read_answer(self, response):
+        found = re.fullmatch(r"\s*COMMAND: *(\w+)\s*?(?:\n+VALUE: *(\S+)?)?\s*", response)
+        if found is None:
+            raise UnusableAnswer("COMMAND_UNREADABLE", "The model did not name a command in "
+                                 "the form asked for")
+        name, value = found[1], found[2] or "none"
+        if name not in COMMANDS:  # the model also makes up names, such as git_push
+            raise UnusableAnswer("NO_COMMAND_FITS", "None of NOVA's commands does that. They "
+                                 "only look, and change nothing")
+        # A value for a command that takes none is dropped: there is nowhere to put it.
+        if value == "none" or COMMANDS[name].value is None:
+            value = ""
+        value = value_for(name, value)
+        if value is None:
+            raise UnusableAnswer("COMMAND_NOT_ALLOWED", "The model gave the command a value "
+                                 "that NOVA doesn't allow")
+        return {"command": name, "value": value}
+
+
 # The only steps a plan may use: every specialist that needs no file, and the workflow.
 PLAN_STEPS = {
     "coder": "writes or edits Python code",
@@ -283,4 +323,4 @@ class PlannerAgent(SpecialistAgent):
 
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
-               PlannerAgent, ReaderAgent, EditorAgent, TesterAgent)
+               PlannerAgent, ReaderAgent, EditorAgent, TesterAgent, OperatorAgent)

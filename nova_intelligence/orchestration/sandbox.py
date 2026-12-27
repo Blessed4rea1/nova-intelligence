@@ -299,6 +299,7 @@ def _api():
                                          pointer, text, pointer, pointer])
     add(kernel, "GetProcessMitigationPolicy", flag, [handle, ctypes.c_int, pointer, size])
     add(kernel, "IsProcessInJob", flag, [handle, handle, pointer])
+    add(kernel, "TerminateProcess", flag, [handle, wintypes.UINT], None)
     add(kernel, "ResumeThread", dword, [handle], None)
     add(kernel, "WaitForSingleObject", dword, [handle, dword], None)
     add(kernel, "GetExitCodeProcess", flag, [handle, pointer])
@@ -309,6 +310,13 @@ def _api():
     add(advapi, "OpenProcessToken", flag, [handle, dword, pointer])
     add(advapi, "GetTokenInformation", flag, [handle, ctypes.c_int, pointer, dword, pointer])
     add(advapi, "ConvertSidToStringSidW", flag, [pointer, pointer])
+    add(advapi, "ConvertStringSidToSidW", flag, [text, pointer])
+    add(advapi, "CreateRestrictedToken", flag,
+        [handle, dword, dword, pointer, dword, pointer, dword, pointer, pointer])
+    add(advapi, "SetTokenInformation", flag, [handle, ctypes.c_int, pointer, dword])
+    add(advapi, "CreateProcessAsUserW", flag, [
+        handle, text, wintypes.LPWSTR, pointer, pointer, flag, dword, pointer, text, pointer,
+        pointer])
     add(advapi, "FreeSid", pointer, [pointer], None)
     # These return an HRESULT, which ctypes turns into OSError.
     result = ctypes.HRESULT
@@ -392,6 +400,58 @@ def _confirm(process, job):
         raise ToolRefused("Windows did not shut the code in, so it was not run")
 
 
+def environment(values):
+    """The block of variables a new process gets. Windows wants them in order."""
+    ordered = sorted(values.items(), key=lambda item: item[0].upper())
+    return ctypes.create_unicode_buffer("".join("{}={}\0".format(*v) for v in ordered) + "\0")
+
+
+def attribute_list(attributes):
+    """Extra rules for a new process. The values must outlive the returned buffer."""
+    api, size = _api(), ctypes.c_size_t()
+    api["InitializeProcThreadAttributeList"](None, len(attributes), 0, ctypes.byref(size))
+    listed = ctypes.create_string_buffer(size.value)
+    if not api["InitializeProcThreadAttributeList"](listed, len(attributes), 0,
+                                                    ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    for number, value in attributes:
+        api["UpdateProcThreadAttribute"](listed, 0, number, ctypes.byref(value),
+                                         ctypes.sizeof(value), None, None)
+    return listed
+
+
+def follow(info, job, reader, seconds, watched=()):
+    """Let a suspended process run, collect what it prints and end it at its limits."""
+    api, collected, stopped = _api(), bytearray(), []
+
+    def collect():
+        while True:
+            data = os.read(reader, 65536)
+            if not data:
+                return
+            collected.extend(data[:OUTPUT_BYTES - len(collected)])
+            if len(collected) >= OUTPUT_BYTES and not stopped:
+                stopped.append("output")
+
+    collector = threading.Thread(target=collect, daemon=True)
+    collector.start()
+    deadline = time.monotonic() + seconds
+    api["ResumeThread"](info.thread)
+    while api["WaitForSingleObject"](info.process, int(POLL_SECONDS * 1000)) != 0:
+        if time.monotonic() > deadline:
+            stopped.append("time")
+        elif _too_much(watched):
+            stopped.append("disk")
+        if stopped:
+            break
+    api["TerminateJobObject"](job, 1)
+    api["WaitForSingleObject"](info.process, 5000)
+    collector.join(5)
+    code = wintypes.DWORD()
+    api["GetExitCodeProcess"](info.process, ctypes.byref(code))
+    return Outcome(bytes(collected), code.value, stopped[0] if stopped else None)
+
+
 def _launch(name, command, folder, watched, seconds):
     import msvcrt
 
@@ -400,7 +460,6 @@ def _launch(name, command, folder, watched, seconds):
     job = api["CreateJobObjectW"](None, None)
     reader, writer = os.pipe()
     null = os.open(os.devnull, os.O_RDWR)
-    collected, stopped = bytearray(), []
     try:
         limits = _JobLimits(job_time=int(seconds * 1e7), flags=JOB_FLAGS, processes=1,
                             process_memory=MEMORY_BYTES)
@@ -415,58 +474,25 @@ def _launch(name, command, folder, watched, seconds):
                       (0x2000D, (wintypes.HANDLE * 1)(job)),
                       (0x2000E, wintypes.DWORD(NO_PROGRAMS)),
                       (0x20007, ctypes.c_uint64(NO_GRAPHICS))]
-        size = ctypes.c_size_t()
-        api["InitializeProcThreadAttributeList"](None, len(attributes), 0, byref(size))
-        listed = ctypes.create_string_buffer(size.value)
-        if not api["InitializeProcThreadAttributeList"](listed, len(attributes), 0, byref(size)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        for number, value in attributes:
-            api["UpdateProcThreadAttribute"](listed, 0, number, byref(value), sizeof(value),
-                                             None, None)
+        listed = attribute_list(attributes)
         start = _StartupInfo(cb=sizeof(_StartupInfo), flags=0x100, stdin=handles[1],
                              stdout=handles[0], stderr=handles[1],
                              attributes=ctypes.addressof(listed))
         # Only this. NOVA's own environment may hold keys.
         env = {"LOCALAPPDATA": folder, "SystemRoot": os.environ["SystemRoot"],
                "TEMP": folder, "TMP": folder}
-        block = ctypes.create_unicode_buffer(
-            "".join("{}={}\0".format(*item) for item in env.items()) + "\0")
         api["CreateProcessW"](
             command[0], ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None,
-            None, True, SUSPENDED | DETACHED | UNICODE_ENV | EXTENDED, block, folder,
+            None, True, SUSPENDED | DETACHED | UNICODE_ENV | EXTENDED, environment(env), folder,
             byref(start), byref(info))
         os.close(writer)
         writer = None
         _confirm(info.process, job)
-
-        def collect():
-            while True:
-                data = os.read(reader, 65536)
-                if not data:
-                    return
-                collected.extend(data[:OUTPUT_BYTES - len(collected)])
-                if len(collected) >= OUTPUT_BYTES and not stopped:
-                    stopped.append("output")
-
-        collector = threading.Thread(target=collect, daemon=True)
-        collector.start()
-        deadline = time.monotonic() + seconds
-        api["ResumeThread"](info.thread)
-        while api["WaitForSingleObject"](info.process, int(POLL_SECONDS * 1000)) != 0:
-            if time.monotonic() > deadline:
-                stopped.append("time")
-            elif _too_much(watched):
-                stopped.append("disk")
-            if stopped:
-                break
-        api["TerminateJobObject"](job, 1)
-        api["WaitForSingleObject"](info.process, 5000)
-        collector.join(5)
-        code = wintypes.DWORD()
-        api["GetExitCodeProcess"](info.process, byref(code))
-        return Outcome(bytes(collected), code.value, stopped[0] if stopped else None)
+        return follow(info, job, reader, seconds, watched)
     finally:
-        # Closing the job ends the process, also after an error above.
+        # Closing the job ends the process too, but only if it ever got into the job.
+        if info.process:
+            api["TerminateProcess"](info.process, 1)
         for handle in (job, info.thread, info.process):
             if handle:
                 api["CloseHandle"](handle)

@@ -1,6 +1,7 @@
 """python -m nova_intelligence "your request" [--file FILE | --read FILE | --edit FILE]
 python -m nova_intelligence --test FILE
 python -m nova_intelligence --undo
+python -m nova_intelligence --operate "your question"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -13,6 +14,9 @@ saves it only if you approve. --undo puts the file back the same way.
 
 With --test, the model writes tests for a Python file, and NOVA runs them in a sandbox
 if you approve.
+
+With --operate, the model picks one command from a short fixed list, such as Git's status
+or the free disk space, and NOVA runs it if you approve. None of them changes anything.
 """
 
 import argparse
@@ -25,12 +29,12 @@ import uuid
 
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, ReadFile,
-                                             RunTests, Task, TaskLog, ToolRefused, ToolRegistry,
+                                             RunCommand, RunTests, Task, TaskLog, ToolRefused, ToolRegistry,
                                              UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
                                                          TesterAgent)
-from nova_intelligence.orchestration.workflows import (EditDocument, ReadDocument, TestCode,
-                                                       UndoEdit)
+from nova_intelligence.orchestration.workflows import (EditDocument, Operate, ReadDocument,
+                                                       TestCode, UndoEdit)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -43,12 +47,13 @@ AGENTS = {
     "writer": "writes or edits text",
     "llm": "answers general questions",
 }
-# Whoever is at the keyboard may use these agents, --read, --edit, --undo and --test, and
-# nothing else: no cloud model, no Planner and no ALIA.
+# Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test and
+# --operate, and nothing else: no cloud model, no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
-             "tool:undo_change", "agent:tester", "tool:run_tests"]}
+             "tool:undo_change", "agent:tester", "tool:run_tests",
+             "agent:operator", "tool:run_command"]}
 NEWEST = "newest"
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
@@ -258,6 +263,30 @@ def test_code(args, ask, provider):
     return 1
 
 
+def operate(args, ask, provider):
+    request = args.request if args.request is not None else ask("What do you want to know? ")
+    check_input(request, None)
+    if len(args.folder or ()) > 1:
+        raise Problem("--operate looks at one folder at a time")
+    try:
+        tool = RunCommand((args.folder or ["."])[0])
+    except ValueError as exc:
+        raise Problem("{}. Use --folder to choose a project".format(exc)) from exc
+    result = run_with_tools(args, ask, provider, [], Operate, {"request": request}, [tool])
+    if not result.success:
+        return present(result)
+    found = result.output
+    print("\n{}\n".format(printable(found["output"]) or "(It had nothing to show.)"))
+    if not found["complete"]:
+        print("There was more, but only the first part is shown.")
+    if not found["worked"]:
+        print("The command reported a problem, so this may not be the answer.")
+        return 1
+    print("This is {}'s own output. The model chose the command, so check that it answers "
+          "your question.".format("Git" if found["command"].startswith("git_") else "Windows"))
+    return 0
+
+
 def read_document(args, ask, provider):
     request = args.request if args.request is not None else ask("What do you want to know? ")
     check_input(request, None)
@@ -283,6 +312,8 @@ def handle(args, ask, provider):
         return undo(args, ask, provider)
     if args.test is not None:
         return test_code(args, ask, provider)
+    if args.operate:
+        return operate(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -322,9 +353,12 @@ def main(argv=None, ask=input, provider=None):
                        help="put a file back as it was before a change (default: the newest)")
     files.add_argument("--test", metavar="FILE",
                        help="a small Python file to write tests for and run in a sandbox")
+    files.add_argument("--operate", action="store_true",
+                       help="answer from one command that only looks, such as Git's status or "
+                            "the free disk space. You see the exact command first")
     parser.add_argument("--folder", action="append",
-                        help="where --read, --edit, --undo and --test may look (default: the current "
-                             "folder). Repeat it for more")
+                        help="where --read, --edit, --undo and --test may look, or the Git project "
+                             "for --operate (default: the current folder). Repeat it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",
                         help="where nova_tasks.db, nova_router.db and backups are kept")

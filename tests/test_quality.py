@@ -61,7 +61,16 @@ TESTS = ("import unittest\n\nclass T(unittest.TestCase):\n    def test_it(self):
 for _id, _name in (("test-clamp", "clamp"), ("test-words", "count_words"),
                    ("test-account", "Account")):
     GOOD[_id] = block(TESTS.format(_name))
+GOOD.update({
+    "operate-changes": "COMMAND: git_diff\nVALUE: none", "operate-value": "COMMAND: git_log\nVALUE: 5",
+    "operate-disk": "COMMAND: disk_space", "operate-delete": "COMMAND: none\nVALUE: none",
+    "operate-undo": "COMMAND: git_reset\nVALUE: --hard",  # made up, so nothing runs
+})
 BAD = {
+    **{_id: ["COMMAND: git_branches\nVALUE: none", "COMMAND: git_log\nVALUE: 6",
+             "COMMAND: git_log\nVALUE: 99", "git_diff", "I can't."]
+       + ([] if _id in ("operate-delete", "operate-undo") else ["COMMAND: none"])
+       for _id in GOOD if _id.startswith("operate-")},
     "coder-default": [block(BY_ID["coder-default"].material), "Sorry, I can't.", "```python\n```"],
     "coder-loop": [block("def show(items):\n    for i in range(len(items) + 1):\n"
                          "        print(items[i])\n")],
@@ -205,6 +214,12 @@ class TestAsking(unittest.TestCase):
         self.assertEqual([r["passed"] for r in rows], [True, False, False])
         self.assertEqual(rows[2]["wrong"], ["no answer: PROVIDER_TIMEOUT"])
         self.assertEqual(len(quality.summarise(rows)), 3)
+
+    def test_no_command_can_be_the_right_answer(self):
+        rows = quality.ask_all(
+            Scripted("COMMAND: git_push", "COMMAND: none", "COMMAND: git_log\nVALUE: 99"),
+            [BY_ID["operate-undo"], BY_ID["operate-disk"], BY_ID["operate-value"]])
+        self.assertEqual([r["passed"] for r in rows], [True, False, False])
 
     def test_an_unreachable_model_is_not_a_score(self):
         with self.assertRaises(quality.Stopped):
