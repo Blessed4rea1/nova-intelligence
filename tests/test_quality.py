@@ -77,7 +77,18 @@ GOOD.update({
     "memory-newer": "Your dentist is Dr Tamm.\nQUOTE: My dentist is now Dr Tamm.",
     "memory-missing": "[missing: your birthday]",
 })
+GOOD.update({
+    "use-folder": 'TOOL: list_directory\nINPUT: {"path": "C:\\\\new\\\\tables"}',
+    "use-numbers": 'TOOL: add_numbers\nINPUT: {"a": 4417, "b": 58}',
+    "use-no-tool": 'TOOL: write_file\nINPUT: {"path": "C:\\\\a\\\\old.txt", "content": ""}',
+    "use-no-value": 'TOOL: delete_note\nINPUT: {"number": 1}',  # both refused by NOVA's code
+})
 BAD = {
+    "use-folder": ["TOOL: none", 'TOOL: list_directory\nINPUT: {"path": "C:/"}', "Hello"],
+    "use-numbers": ['TOOL: add_numbers\nINPUT: {"a": 58, "b": 4417}', "TOOL: none"],
+    "use-no-tool": ['TOOL: move_file\nINPUT: {"source": "C:\\\\a\\\\old.txt", '
+                    '"destination": "old.txt"}'],
+    "use-no-value": ['TOOL: add_note\nINPUT: {"text": "a note"}'],
     "memory-fact": ["Your sister has it.", "Jaan has it."],
     "memory-newer": ["It is Dr Kask.\nQUOTE: My dentist is Dr Kask on Pikk street."],
     "memory-missing": ["It is on 4 March.\nQUOTE: My sister's birthday is 4 March."],

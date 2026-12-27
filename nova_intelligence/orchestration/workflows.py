@@ -284,5 +284,45 @@ class Recall(ReadDocument):
         return {"response": answer, "material": material, "complete": complete}
 
 
+class ConnectProgram(Workflow):
+    """Starts a listed program, shows all its tools and remembers them, asking each time."""
+
+    NAME = "connect-program"
+    AGENTS = ("tool:inspect_program", "tool:accept_program")
+
+    def steps(self, task_input):
+        if set(task_input) != {"program"}:
+            raise ValueError("needs exactly a program")
+        program = task_input["program"]
+        found = yield "tool:inspect_program", {"program": program}
+        if found["same"]:
+            return {"tools": None}  # nothing new to look at
+        return dict((yield "tool:accept_program", {"program": program, "tools": found["tools"]}))
+
+
+class UseProgram(ReadDocument):
+    """Has the model pick one accepted tool of a program and uses it once, if a person
+    approves the exact input.
+
+    The model never sees the result, so a program can't steer it with one. A tool's
+    description can still mislead the model, which is why a person reviews those first.
+    """
+
+    NAME = "use-program"
+    AGENTS = ("tool:reviewed_tools", "connector", "tool:call_program")
+
+    def steps(self, task_input):
+        if set(task_input) != {"request", "program"}:
+            raise ValueError("needs exactly a request and a program")
+        request, program = task_input["request"], task_input["program"]
+        budget = self.budget(request)
+        tools = (yield "tool:reviewed_tools", {"program": program})["tools"]
+        material, complete = select_notes(tools, request, budget)
+        chosen = yield "connector", {"request": request, "material": material}
+        result = yield "tool:call_program", {"program": program, "tool": chosen["tool"],
+                                             "input": chosen["input"], "request": request}
+        return {**result, "tool": chosen["tool"], "complete": complete}
+
+
 WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage,
-             Remember, ListMemories, Forget, Recall)
+             Remember, ListMemories, Forget, Recall, ConnectProgram, UseProgram)

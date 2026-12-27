@@ -5,6 +5,7 @@ python -m nova_intelligence --operate "your question"
 python -m nova_intelligence --web ADDRESS "your question"
 python -m nova_intelligence --remember "something about you" | --recall "your question"
 python -m nova_intelligence --memories | --forget NUMBER
+python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -26,6 +27,9 @@ answers from it. It follows no links, and asks again if the page moved to anothe
 
 With --remember, NOVA saves your exact words if you approve. --recall answers from them,
 --memories lists them and --forget deletes one if you approve. They stay on this computer.
+
+With --connect, NOVA starts an MCP program you listed in nova_programs.json and shows you
+its tools. With --use, the model picks one of them and NOVA uses it. Each asks you first.
 """
 
 import argparse
@@ -37,16 +41,18 @@ import time
 import uuid
 
 from nova_intelligence.cie.engine import CIE
-from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, FetchPage,
-                                             ForgetMemory, Memories, ReadFile, ReadMemories,
-                                             RunCommand, RunTests, SaveMemory, Task, TaskLog,
-                                             ToolRefused, ToolRegistry, UndoChange,
-                                             ask_at_terminal)
+from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
+                                             ContextAuthority, FetchPage, ForgetMemory,
+                                             InspectProgram, Memories, Programs, ReadFile,
+                                             ReadMemories, ReviewedTools, RunCommand,
+                                             RunTests, SaveMemory, Task, TaskLog, ToolRefused,
+                                             ToolRegistry, UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
                                                          TesterAgent)
-from nova_intelligence.orchestration.workflows import (EditDocument, Forget, ListMemories,
-                                                       Operate, ReadDocument, ReadPage,
-                                                       Recall, Remember, TestCode, UndoEdit)
+from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument, Forget,
+                                                       ListMemories, Operate, ReadDocument,
+                                                       ReadPage, Recall, Remember, TestCode,
+                                                       UndoEdit, UseProgram)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -60,7 +66,8 @@ AGENTS = {
     "llm": "answers general questions",
 }
 # Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test,
-# --operate, --web and NOVA's memory, and nothing else: no cloud model, no Planner and no ALIA.
+# --operate, --web, --connect, --use and NOVA's memory, and nothing else: no cloud model,
+# no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
@@ -68,8 +75,10 @@ POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "l
              "agent:operator", "tool:run_command",
              "agent:researcher", "tool:fetch_page",
              "tool:save_memory", "tool:read_memories", "tool:forget_memory",
-             "agent:memory-keeper"]}
+             "agent:memory-keeper", "tool:inspect_program", "tool:accept_program",
+             "tool:reviewed_tools", "tool:call_program", "agent:connector"]}
 NEWEST = "newest"
+ALL = ""
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
 NO_MEMORIES = "NOVA remembers nothing yet. Use --remember to save something."
@@ -401,6 +410,59 @@ def recall(args, ask, provider):
     return code
 
 
+def programs(args):
+    return Programs(os.path.join(args.data, "nova_programs.json"),
+                    os.path.join(args.data, "nova_programs_reviewed.json"))
+
+
+def connect(args, ask, provider):
+    if args.request is not None:
+        raise Problem("--connect takes no request. To use a program, use --use")
+    listed = programs(args)
+    if args.connect == ALL:
+        for name in listed.names:
+            try:
+                state = "ready, {} tools".format(len(listed.reviewed(name)))
+            except ToolRefused as exc:
+                state = str(exc)
+            print("{}: {}".format(printable(name), state))
+        if not listed.names:
+            print("No programs are listed in {}".format(listed.settings))
+        return 0
+    print("You will be asked twice: to start the program, then to accept its tools.", flush=True)
+    result = run_with_tools(args, ask, provider, [], ConnectProgram, {"program": args.connect},
+                            [InspectProgram(listed), AcceptProgram(listed)])
+    if not result.success:
+        return present(result)
+    print("Its tools are the same as when you reviewed them." if result.output["tools"] is None
+          else "Accepted: {}".format(", ".join(result.output["tools"])))
+    return 0
+
+
+def use(args, ask, provider):
+    request = args.request if args.request is not None else ask("What should it do? ")
+    check_input(request, None)
+    if len(request.encode("utf-8")) > UseProgram.MAX_REQUEST_BYTES:
+        raise Problem("the request is over {:,} bytes".format(UseProgram.MAX_REQUEST_BYTES))
+    listed = programs(args)
+    result = run_with_tools(args, ask, provider, [], UseProgram,
+                            {"request": request, "program": args.use},
+                            [ReviewedTools(listed), CallProgram(listed)])
+    if not result.success:
+        return present(result)
+    found = result.output
+    print("\n{}\n".format(printable(found["text"]).strip() or "(It had nothing to show.)"))
+    if not found["complete"]:
+        print("The program has many tools, so the model chose only from those that share the "
+              "most words with your request.")
+    if not found["worked"]:
+        print("The program says this did not work.")
+        return 1
+    print("This is what {} answered through {}. NOVA has not checked it.".format(
+        args.use, found["tool"]))
+    return 0
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
@@ -424,6 +486,10 @@ def handle(args, ask, provider):
         return forget(args, ask, provider)
     if args.recall:
         return recall(args, ask, provider)
+    if args.connect is not None:
+        return connect(args, ask, provider)
+    if args.use is not None:
+        return use(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -475,6 +541,12 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--memories", action="store_true", help="list what NOVA remembers")
     files.add_argument("--forget", type=int, metavar="NUMBER",
                        help="delete one memory for good, after you approve")
+    files.add_argument("--connect", nargs="?", const=ALL, metavar="PROGRAM",
+                       help="start an MCP program you listed and review its tools (default: "
+                            "show which are listed)")
+    files.add_argument("--use", metavar="PROGRAM",
+                       help="have the model pick one of a program's tools. You see the exact "
+                            "input first")
     parser.add_argument("--folder", action="append",
                         help="where --read, --edit, --undo and --test may look, or the Git project "
                              "for --operate (default: the current folder). Repeat it for more")

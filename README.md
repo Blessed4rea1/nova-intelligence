@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
@@ -121,6 +121,25 @@ python -m nova_intelligence --forget 1
 
 See [Memory](#memory) for its limits.
 
+### Use an MCP program
+MCP is a standard way for AI programs to use tools made by others. List the programs you want NOVA to use in `nova_programs.json`, in the current folder or in `--data FOLDER`:
+
+```json
+{"mcpServers": {"notes": {"command": "C:\\Tools\\notes.exe", "args": ["C:\\Users\\you\\notes"]}}}
+```
+```bash
+python -m nova_intelligence --connect
+python -m nova_intelligence --connect notes
+python -m nova_intelligence --use notes "Save a note: buy milk"
+```
+
+- **`--connect`** alone shows which programs are listed. With a name, NOVA asks before it starts the program, then shows you everything the program says about its tools and asks whether to accept them.
+- **`--use`** has the model pick one accepted tool. NOVA shows the program, the tool and the exact input, and asks **every time**.
+- **Read the tool's name before you type the code.** The model can pick one that does something else. Values are used only if they are in your request, so write them out in full.
+- **An approved program isn't held back.** It can do anything on this computer that you can, including use the internet. List only programs you trust.
+
+Windows only. NOVA has been tested with a small program of its own, not yet with one made by someone else. See [MCP programs](#mcp-programs) for the limits.
+
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
@@ -187,6 +206,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `operator` | `agent:operator` | Picks one command from a fixed list |
 | `researcher` | `agent:researcher` | Answers a question from a web page and quotes it |
 | `memory-keeper` | `agent:memory-keeper` | Answers a question from the user's saved notes and quotes one |
+| `connector` | `agent:connector` | Picks one accepted tool of an MCP program and fills in its input |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
 - **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. For `tester` it is 1,800, and for `operator` 1,000. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
@@ -266,7 +286,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 69 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 73 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -295,10 +315,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **`memory-keeper`** was added on 27 December with three questions of its own, in set `947440244dfd`: 2 of 3 (form), median 11 s. Asked who has the spare key, it said the notes didn't say, although they did. In separate trials it answered all 6 questions that a list of 10 notes covers, and all 5 from a list of 97, and invented nothing for the 5 that no note answers. While its instructions were being chosen, one version made up a name and quoted an unrelated note. Critic can't notice that, so read the quote as well.
 
+**`connector`** was added on 28 December with four questions of its own, in set `6416ad08afc2`: 4 of 4 (proved), median 14 s. In a separate trial of 20 requests with made-up lists of tools, a tool could do 12 of them, and 11 got the right tool and input. One was refused by mistake. The other 8 had no fitting tool or left out a value. NOVA's code stopped 7 of those, not the model: asked to delete a file, it chose to empty it instead. For the eighth, "What is 12 times 7?", NOVA would have offered to add the numbers. Only your approval stops a mistake like that.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand`, `FetchPage`, `SaveMemory`, `ReadMemories` and `ForgetMemory`.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand`, `FetchPage`, `SaveMemory`, `ReadMemories` and `ForgetMemory`, and four for [MCP programs](#mcp-programs): `InspectProgram`, `AcceptProgram`, `ReviewedTools` and `CallProgram`.
 
 ```python
 class Send(Tool):
@@ -380,6 +402,23 @@ Some pages can't be read: those that need a sign-in or a full browser, or block 
 - **The task log records** that a memory was saved, read or deleted, but never the text.
 
 This is separate from ALIA's own memory. The two don't share anything.
+
+### MCP programs
+`mcp.py` speaks the part of MCP that NOVA needs: tools, over a program's standard input and output. It supports version 2026-07-28 and the older handshake (2024-11-05 to 2025-11-25). `Programs(settings, reviewed)` reads the two files, and every tool below takes it.
+
+| Workflow | Input | Needs | Asks you |
+|---|---|---|---|
+| `connect-program` | `program` | `tool:inspect_program`, `tool:accept_program` | Before starting it, and before accepting its tools |
+| `use-program` | `request`, `program` | `tool:reviewed_tools`, `agent:connector`, `tool:call_program` | Before each use |
+
+- **Only you can list a program.** NOVA never writes to `nova_programs.json`. `command` must be the full path of an `.exe` on this computer. Network paths, `.cmd` and `.bat` files (so also `npx`), online services, `env` settings, and arguments that look like a password or key are refused.
+- **Changed tools stop everything.** `nova_programs_reviewed.json` keeps the command and tools exactly as you accepted them. NOVA compares them again before each use. If anything differs, no tool is used until you run `--connect` again, which marks what is new, changed or removed. Anyone who can change your files can change this one too.
+- **NOVA's code checks the model's choice:** the tool must be an accepted one, and the input must have its fields and types. A value that isn't in your request is left out if it's optional. If it's needed, the tool isn't used. A yes, no or fixed choice that the tool needs is kept, with a warning for you.
+- **Results are only shown to you.** The model never sees them, so they can't steer it. A tool's description can, which is one reason you review it first.
+- **A program can't ask NOVA for anything.** NOVA offers it no files, model or answers. It gets 12 ordinary Windows settings, such as `PATH`, and nothing else of NOVA's environment.
+- **Each use starts the program afresh** and ends it afterwards, with everything it started. It is stopped after 60 seconds or 2 MB of output. The tool may already have done something by then, so look before trying again.
+
+**What this doesn't do:** NOVA can't see what a program really does, or notice that its `.exe` was replaced if it still describes the same tools. A program could also have Windows start something later, for example as a scheduled task, which NOVA wouldn't end.
 
 ### Changing files
 `ChangeFile(folders, Backups(folder))` changes one existing text file, and `UndoChange` puts it back. The `edit-document` workflow reads a file, has `editor` rewrite it, and saves the result: `Task("t5", "edit-document", {"request": "...", "path": "C:\\docs\\lease.md"}, {})`. It needs `tool:read_file`, `agent:editor` and `tool:change_file`. `undo-edit` takes a `change` id and needs `tool:undo_change`. NOVA can't create, delete or rename your files.

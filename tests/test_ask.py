@@ -130,7 +130,9 @@ class AskTests(unittest.TestCase):
                           "agent:operator", "tool:run_command",  # for --operate
                           "agent:researcher", "tool:fetch_page",  # for --web
                           "tool:save_memory", "tool:read_memories", "tool:forget_memory",
-                          "agent:memory-keeper"})  # for --remember, --recall and --forget
+                          "agent:memory-keeper",  # for --remember, --recall and --forget
+                          "tool:inspect_program", "tool:accept_program",  # for --connect
+                          "tool:reviewed_tools", "tool:call_program", "agent:connector"})
 
     # --- what is sent and kept ------------------------------------------------
 

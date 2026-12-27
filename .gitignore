@@ -2,6 +2,7 @@ __pycache__/
 *.db
 *.db.lock
 *.db-journal
+nova_programs*.json
 *.pyc
 .sandbox/
 *.audit-head

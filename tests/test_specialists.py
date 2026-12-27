@@ -30,6 +30,8 @@ class Recorder(ChatProvider):
             return "```python\npass\n```"
         if "COMMAND:" in messages[0]["content"]:  # and the operator
             return "COMMAND: memory"
+        if "TOOL:" in messages[0]["content"]:  # and the connector
+            return "TOOL: x"
         return "1. coder: an answer that is also a plan"
 
 
