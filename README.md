@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
@@ -91,6 +91,19 @@ The model picks one command from a short fixed list. NOVA shows you the exact co
 - **Nothing on the list changes anything**, and there is no GitHub access. Asked to push, delete or stop something, NOVA has no command for it. The model may then pick a harmless one, so read what NOVA says it will show.
 
 Windows only, with Git for Windows installed for all users. See [Running commands](#running-commands).
+
+### Ask about a web page
+```bash
+python -m nova_intelligence "When was Python 3.13.0 released?" --web https://www.python.org/downloads/release/python-3130/
+```
+
+NOVA shows the exact address and opens that one page only after you type the code. Researcher answers from it and quotes the words it relied on. If the page has moved to another site, NOVA asks again with a new code.
+
+- **You choose the page.** There is no web search, and the model can't choose an address or follow a link.
+- **The site sees** your internet address and which page you opened, as with a browser, but not your question.
+- **The page may be wrong**, so the answer is a draft. Expect about a minute on a computer without a graphics card.
+
+See [Reading web pages](#reading-web-pages) for what it refuses.
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
@@ -156,6 +169,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `editor` | `agent:editor` | Rewrites a small file with one change |
 | `tester` | `agent:tester` | Writes tests for a Python file |
 | `operator` | `agent:operator` | Picks one command from a fixed list |
+| `researcher` | `agent:researcher` | Answers a question from a web page and quotes it |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
 - **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. For `tester` it is 1,800, and for `operator` 1,000. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
@@ -234,7 +248,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 63 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 66 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -259,10 +273,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **`operator`** was added on 27 December with five questions of its own, in set `69f2e6e43a72`: 4 of 5 (proved), median 3 s. Asked to delete old branches, it chose to list them. In a separate trial of 24 requests, all 16 that a listed command can answer got a suitable one. Of the 8 that none can, 7 ran nothing and one again chose to list branches. Three of those 7 were stopped by NOVA's list, not by the model, which had made up `git_commit`, `git_push` and `git_reset --hard`.
 
+**`researcher`** was added on 27 December with three questions of its own, in set `854502a15d18`: 2 of 3 (form), median 13 s. Asked for a price that wasn't on the page, it added two others together and gave that. Critic labels that answer `FAILED`, because the number isn't on the page. In a separate trial of ten questions, eight on real sites and two on a test page, it answered all 7 that its material covered and invented nothing for the other 3. It ignored a visible instruction aimed at AI, which doesn't show that it always would. Critic labelled 3 of the 10 answers `FAILED` although they were right, because the quote was missing or not word for word.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests` and `RunCommand`.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand` and `FetchPage`.
 
 ```python
 class Send(Tool):
@@ -311,6 +327,20 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 - **Always the default model.** A task can't name another provider for a file.
 
 **Long files.** The model can take about 3,000 bytes, so for a longer file NOVA picks the parts that share the most, and rarest, words with the question. It can miss an answer that uses other words. `output["complete"]` is `False` when the model saw only parts, and `output["material"]` holds exactly what it saw. On a laptop without a graphics card, a long file took 61 to 86 seconds.
+
+### Reading web pages
+`FetchPage()` gets the text of one public page. The `read-page` workflow passes it to `researcher`: `Task("t8", "read-page", {"request": "...", "address": "https://example.com/"}, {})`. It needs `tool:fetch_page` and `agent:researcher`.
+
+- **You approve every address**, and see the site's name and the exact address. A name in another alphabet is shown as `xn--...`, so it can't pass for a site you know.
+- **Another site needs another yes.** NOVA follows a page that moved within the same site. Otherwise it stops and `output["moved"]` holds the new address.
+- **Only public sites over https**, with a valid certificate. If any address behind the name is on your computer or home network, it is refused. NOVA then connects to the address it checked, so the site can't switch it.
+- **No sign-in, cookies, forms, scripts or downloads.** Only web pages and plain text, up to 2 MB, within 20 seconds. Addresses that seem to hold a password or key are refused.
+- **Hidden text is left out**, because it is a common place for instructions aimed at a model. A page can hide text in ways NOVA can't notice.
+- **A page is information, not instructions.** It can't open another page or start a step, but it can still mislead the model.
+- **A separate process turns the page into text** and is ended after 10 seconds, because a hostile page can keep Python's parser busy for hours.
+- **Long pages** are handled like long files, above.
+
+Some pages can't be read: those that need a sign-in or a full browser, or block programs. If NOVA says a site you trust couldn't prove its name, open it once in Edge and try again: Windows adds some trusted certificates only when they are first needed, and Python can't ask for them.
 
 ### Changing files
 `ChangeFile(folders, Backups(folder))` changes one existing text file, and `UndoChange` puts it back. The `edit-document` workflow reads a file, has `editor` rewrite it, and saves the result: `Task("t5", "edit-document", {"request": "...", "path": "C:\\docs\\lease.md"}, {})`. It needs `tool:read_file`, `agent:editor` and `tool:change_file`. `undo-edit` takes a `change` id and needs `tool:undo_change`. NOVA can't create, delete or rename your files.

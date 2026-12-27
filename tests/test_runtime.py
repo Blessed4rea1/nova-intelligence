@@ -18,7 +18,7 @@ from nova_intelligence.providers import ChatProvider, ProviderRouter
 
 
 AGENTS = ("analyst", "coder", "debugger", "editor", "llm", "operator", "planner", "reader",
-          "reviewer", "tester", "writer")
+          "researcher", "reviewer", "tester", "writer")
 
 
 class FakeProvider(ChatProvider):

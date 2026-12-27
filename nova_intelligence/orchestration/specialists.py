@@ -174,6 +174,14 @@ class ReaderAgent(SpecialistAgent):
     )
 
 
+class ResearcherAgent(ReaderAgent):
+    """The same for a web page. The page itself may be wrong or out of date."""
+
+    NAME = "researcher"
+    REQUIRED_PERMISSIONS = frozenset({"agent:researcher"})
+    INSTRUCTIONS = ReaderAgent.INSTRUCTIONS.replace("document", "web page")
+
+
 class EditorAgent(SpecialistAgent):
     """Rewrites a small file with one change. Code compares the two versions and a
     person approves the difference, because the model also changes things it was
@@ -323,4 +331,5 @@ class PlannerAgent(SpecialistAgent):
 
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
-               PlannerAgent, ReaderAgent, EditorAgent, TesterAgent, OperatorAgent)
+               PlannerAgent, ReaderAgent, EditorAgent, TesterAgent, OperatorAgent,
+               ResearcherAgent)

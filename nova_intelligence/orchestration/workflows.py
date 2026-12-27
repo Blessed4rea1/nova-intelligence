@@ -93,15 +93,20 @@ class ReadDocument(Workflow):
     MAX_BYTES = 3000
     MAX_REQUEST_BYTES = 1000
 
+    def budget(self, request):
+        """How many bytes of the text the model can take along with the request."""
+        size = len(request.encode("utf-8"))
+        if not request.strip() or size > self.MAX_REQUEST_BYTES:
+            raise ValueError("the request is empty or too long")
+        return self.MAX_BYTES - size
+
     def steps(self, task_input):
         if set(task_input) != {"request", "path"}:
             raise ValueError("needs exactly a request and a path")
         request = task_input["request"]
-        size = len(request.encode("utf-8"))
-        if not request.strip() or size > self.MAX_REQUEST_BYTES:
-            raise ValueError("the request is empty or too long")
+        budget = self.budget(request)
         text = (yield "tool:read_file", {"path": task_input["path"]})["text"]
-        material, complete = select(text, request, self.MAX_BYTES - size)
+        material, complete = select(text, request, budget)
         answer = (yield "reader", {"request": request, "material": material})["response"]
         return {"response": answer, "material": material, "complete": complete}
 
@@ -194,4 +199,29 @@ class Operate(Workflow):
         return {**(yield "tool:run_command", dict(command)), **command}
 
 
-WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate)
+class ReadPage(ReadDocument):
+    """Fetches one web page, once a person has approved its address, and answers from it.
+
+    If the page has moved to another site, it ends there and gives the new address. Only
+    a new task, with an approval of its own, can open that. The default model is used, so
+    the question isn't sent to a provider named in the task, and never to the site.
+    """
+
+    NAME = "read-page"
+    AGENTS = ("tool:fetch_page", "researcher")
+
+    def steps(self, task_input):
+        if set(task_input) != {"request", "address"}:
+            raise ValueError("needs exactly a request and an address")
+        request = task_input["request"]
+        budget = self.budget(request)
+        page = yield "tool:fetch_page", {"address": task_input["address"]}
+        found = {"address": page["address"], "moved": page["moved"]}
+        if page["moved"]:
+            return found
+        material, complete = select(page["text"], request, budget)
+        answer = (yield "researcher", {"request": request, "material": material})["response"]
+        return {"response": answer, "material": material, "complete": complete, **found}
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage)

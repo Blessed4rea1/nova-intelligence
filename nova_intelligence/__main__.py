@@ -2,6 +2,7 @@
 python -m nova_intelligence --test FILE
 python -m nova_intelligence --undo
 python -m nova_intelligence --operate "your question"
+python -m nova_intelligence --web ADDRESS "your question"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -17,6 +18,9 @@ if you approve.
 
 With --operate, the model picks one command from a short fixed list, such as Git's status
 or the free disk space, and NOVA runs it if you approve. None of them changes anything.
+
+With --web, NOVA fetches the one public page you name, once you approve it, and Researcher
+answers from it. It follows no links, and asks again if the page moved to another site.
 """
 
 import argparse
@@ -28,13 +32,14 @@ import time
 import uuid
 
 from nova_intelligence.cie.engine import CIE
-from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, ReadFile,
+from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, FetchPage,
+                                             ReadFile,
                                              RunCommand, RunTests, Task, TaskLog, ToolRefused, ToolRegistry,
                                              UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
                                                          TesterAgent)
 from nova_intelligence.orchestration.workflows import (EditDocument, Operate, ReadDocument,
-                                                       TestCode, UndoEdit)
+                                                       ReadPage, TestCode, UndoEdit)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -47,16 +52,18 @@ AGENTS = {
     "writer": "writes or edits text",
     "llm": "answers general questions",
 }
-# Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test and
-# --operate, and nothing else: no cloud model, no Planner and no ALIA.
+# Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test,
+# --operate and --web, and nothing else: no cloud model, no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
              "tool:undo_change", "agent:tester", "tool:run_tests",
-             "agent:operator", "tool:run_command"]}
+             "agent:operator", "tool:run_command",
+             "agent:researcher", "tool:fetch_page"]}
 NEWEST = "newest"
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
+MAX_SITES = 4  # when a page keeps moving to another site
 LABELS = {
     "failed": "FAILED. An automatic check proved something wrong. Not true of this answer:",
     "unproven": "UNPROVEN. It passed the automatic checks but may still be wrong.",
@@ -301,6 +308,32 @@ def read_document(args, ask, provider):
     return code
 
 
+def read_page(args, ask, provider):
+    request = args.request if args.request is not None else ask("What do you want to know? ")
+    check_input(request, None)
+    if len(request.encode("utf-8")) > ReadPage.MAX_REQUEST_BYTES:
+        raise Problem("the question is over {:,} bytes".format(ReadPage.MAX_REQUEST_BYTES))
+    address = args.web if "://" in args.web else "https://" + args.web
+    for _ in range(MAX_SITES):
+        result = run_with_tools(args, ask, provider, [], ReadPage,
+                                {"request": request, "address": address}, [FetchPage()])
+        if not result.success or not result.output["moved"]:
+            break
+        address = result.output["moved"]
+        print("The page has moved to another site, so NOVA asks again.\n", flush=True)
+    else:
+        print("Not done: the page keeps moving to other sites.")
+        return 1
+    code = present(result)
+    if result.success:
+        print("From {}\nThe page itself may be wrong or out of date.".format(
+            printable(result.output["address"])))
+        if not result.output["complete"]:
+            print("The page is long, so the model saw only the parts that share the most "
+                  "words with your question.\nThe answer may miss something.")
+    return code
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
@@ -314,6 +347,8 @@ def handle(args, ask, provider):
         return test_code(args, ask, provider)
     if args.operate:
         return operate(args, ask, provider)
+    if args.web is not None:
+        return read_page(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -356,6 +391,8 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--operate", action="store_true",
                        help="answer from one command that only looks, such as Git's status or "
                             "the free disk space. You see the exact command first")
+    files.add_argument("--web", metavar="ADDRESS",
+                       help="a public web page to answer from. NOVA opens it after you approve")
     parser.add_argument("--folder", action="append",
                         help="where --read, --edit, --undo and --test may look, or the Git project "
                              "for --operate (default: the current folder). Repeat it for more")

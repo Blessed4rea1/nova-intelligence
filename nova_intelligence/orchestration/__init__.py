@@ -11,16 +11,17 @@ from .llm_agent import LLMAgent
 from .orchestrator import Orchestrator
 from .registry import AgentRegistry, RegistrySealedError
 from .specialists import (AnalystAgent, CoderAgent, DebuggerAgent, EditorAgent,
-                          OperatorAgent, PlannerAgent, ReaderAgent, ReviewerAgent, TesterAgent,
-                          WriterAgent)
+                          OperatorAgent, PlannerAgent, ReaderAgent, ResearcherAgent,
+                          ReviewerAgent, TesterAgent, WriterAgent)
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
 from .task_log import TaskLog, TaskLogUnavailable
 from .testing import RunTests
 from .tools import (ApprovalRequest, Tool, ToolRefused, ToolRegistry, ToolRunner,
                     ask_at_terminal)
-from .workflows import (EditDocument, Operate, ReadDocument, ReviewedCode, TestCode, UndoEdit,
-                        Workflow)
+from .web import FetchPage
+from .workflows import (EditDocument, Operate, ReadDocument, ReadPage, ReviewedCode, TestCode,
+                        UndoEdit, Workflow)
 
 __all__ = [
     "Agent",
@@ -60,6 +61,9 @@ __all__ = [
     "RunCommand",
     "Operate",
     "OperatorAgent",
+    "FetchPage",
+    "ReadPage",
+    "ResearcherAgent",
     "ReadDocument",
     "ReaderAgent",
     "ToolRegistry",
