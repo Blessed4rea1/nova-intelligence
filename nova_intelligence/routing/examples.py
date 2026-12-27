@@ -12,13 +12,13 @@ HANDWRITTEN = {
     "coder": """
         i need a python function that turns celsius into fahrenheit
         Could you make this loop stop when it finds the first match?
-        my script crashes with a KeyError, please sort it out
+        Print the results as a neat table instead of raw tuples
         Swap the for loop for a list comprehension
         put a try/except around the file reading part
         Write something that renames all the photos in a folder by date
         Change get_user so it returns None instead of raising
         I want a decorator that retries three times
-        the regex doesn't match phone numbers with spaces, fix it
+        let the user pass the folder name on the command line
         Give me code to read a CSV and print the average of the second column
         Split this function into two smaller ones
         Add type hints here
@@ -35,6 +35,60 @@ HANDWRITTEN = {
         Need a query that finds customers with no orders
         Make the timeout configurable
         parse the date out of these filenames""",
+    # Something the user already has goes wrong, and they want it to work. Asking
+    # only whether code is right goes to the reviewer, and new behaviour to the coder.
+    "debugger": """
+        my script crashes with a KeyError, please sort it out
+        the regex doesn't match phone numbers with spaces, fix it
+        I keep getting "list index out of range" and I don't know why
+        This used to work yesterday and now it just hangs
+        TypeError: unsupported operand type(s) for +: 'int' and 'str'
+        why does my loop never end
+        The total comes out as zero every time, what's going on?
+        It says module not found when I start it
+        my function returns None instead of the list
+        Can you work out why the tests fail on Windows only?
+        The program exits straight away without printing anything
+        help, I'm getting a traceback from line 42
+        Track down the cause of this memory error
+        The date is always one day out, please correct it
+        Nothing happens when I click the save button in my app
+        getting a recursion error with big inputs
+        My query returns the same row twice and it shouldn't
+        this won't compile
+        Find out why the login keeps timing out and repair it
+        UnicodeDecodeError when I open the file, any idea?
+        The counter skips every second item
+        I changed one line and now everything is broken
+        The sort puts 10 before 9, make it behave
+        AttributeError: 'NoneType' object has no attribute 'get'
+        Stop it from crashing when the file is empty""",
+    "analyst": """
+        Which month had the highest sales?
+        What's the average age in this table?
+        how many orders came from Leeds
+        Add up the third column for me
+        Did we spend more on travel or on food?
+        what does this data tell us
+        Compare the first quarter with the second
+        Is there a trend in these visitor numbers?
+        According to the report, why did profits fall?
+        Which of these suppliers is the cheapest overall?
+        find the biggest outlier in the readings
+        What percentage of people answered yes?
+        Rank the branches by revenue
+        How much did attendance drop between May and June?
+        Which student has the lowest mark?
+        when does the contract below say the notice period ends
+        What are the main findings of the survey?
+        total cost per department please
+        How many rows have no postcode?
+        Look at my bank statement and tell me where the money goes
+        What was the median delivery time?
+        Does the text say who approved the budget?
+        break the figures down by region
+        Are weekday sales better than weekend sales?
+        Pull the key numbers out of this spreadsheet""",
     "reviewer": """
         Does this function do what the docstring says?
         Is my login code secure?
@@ -132,13 +186,31 @@ UNCLEAR = """
 CLEAR = {
     "coder": """
         Write a function that adds two numbers
-        Fix the bug in this Python script
+        Create a program that sorts names
         Rename the variable x to price in this code
         Add a parameter to this function
         Refactor this class
         Write a Python script that reads a file
         Implement a stack class in Python
-        Debug this code and fix the error""",
+        Write code to rename files""",
+    "debugger": """
+        Fix the bug in this Python script
+        Debug this code and fix the error
+        My program crashes when I run it
+        I get a TypeError in this function
+        Why does this script throw an exception?
+        This code gives the wrong result, fix it
+        Repair this broken function
+        My script stopped working""",
+    "analyst": """
+        Which product sold the most in this table?
+        What is the total of this column?
+        Calculate the average of these numbers
+        Analyse this data
+        What does this spreadsheet show?
+        Which region has the lowest sales?
+        How many customers are in this table?
+        What are the trends in these figures?""",
     "reviewer": """
         Review this code
         Find bugs in this function
@@ -172,6 +244,16 @@ CODE = ("this function", "my script", "the code below", "this Python file", "the
         "this class", "my sorting code", "the search method", "this SQL query", "the parser",
         "this loop", "the payment module", "my API client", "this recursive function",
         "the upload handler", "these unit tests")
+ERRORS = ("a KeyError", "a syntax error", "an IndexError", "a TypeError", "a stack trace",
+          "an import error", "a ValueError", "a segmentation fault", "a timeout error",
+          "an AttributeError", "a NameError", "an encoding error", "a permission error",
+          "a ZeroDivisionError", "an assertion error", "a connection error")
+DATA = ("this table", "the sales data", "this spreadsheet", "the survey results",
+        "these figures", "the CSV below", "my expenses", "the monthly numbers",
+        "this data", "the attendance list", "these results", "the price list",
+        "the budget sheet", "these measurements", "the order history", "the statistics below")
+GROUPS = ("product", "month", "region", "customer", "shop", "team", "day", "department",
+          "country", "category", "supplier", "year", "store", "week", "city", "employee")
 TASKS = ("adds up a list of prices", "reads a JSON file", "counts the words in a string",
          "removes duplicates from a list", "downloads a web page", "checks if a number is prime",
          "merges two dictionaries", "converts dates to ISO format", "finds the longest line",
@@ -189,18 +271,66 @@ THINGS = ("the moon", "black holes", "Italy", "sourdough bread", "jazz", "the Ro
 # {0} is filled from the list beside it. Order matters: see _share.
 PHRASES = {
     "coder": [
-        ("write a function that {0}", TASKS), ("fix the bug in {0}", CODE),
+        ("write a function that {0}", TASKS), ("extend {0} with a new option", CODE),
         ("write a Python script that {0}", TASKS), ("add error handling to {0}", CODE),
         ("rename the variables in {0}", CODE), ("refactor {0}", CODE),
         ("write a class that {0}", TASKS), ("make {0} faster", CODE),
         ("add a parameter to {0}", CODE), ("I need code that {0}", TASKS),
         ("change {0} so it returns a list", CODE), ("implement a method that {0}", TASKS),
-        ("{0} throws an exception, please fix it", CODE), ("add logging to {0}", CODE),
+        ("add a docstring to {0}", CODE), ("add logging to {0}", CODE),
         ("convert {0} to use async", CODE), ("create a small program that {0}", TASKS),
         ("replace the loop in {0}", CODE), ("write tests for {0}", CODE),
         ("update {0} to accept a string", CODE), ("build a command line tool that {0}", TASKS),
         ("remove the unused imports from {0}", CODE), ("make {0} return None on failure", CODE),
-        ("give me a one line expression that {0}", TASKS), ("debug and repair {0}", CODE)],
+        ("give me a one line expression that {0}", TASKS),
+        ("split {0} into smaller parts", CODE),
+        ("write some code that {0}", TASKS), ("add comments to {0}", CODE),
+        ("move the settings out of {0}", CODE), ("I want a function that {0}", TASKS),
+        ("rewrite {0} using a dictionary", CODE), ("make a module that {0}", TASKS),
+        ("simplify the code in {0}", CODE), ("add a default value in {0}", CODE),
+        ("write a loop that {0}", TASKS), ("add a check for empty input to {0}", CODE),
+        ("translate {0} from JavaScript to Python", CODE),
+        ("how would I write a script that {0}?", TASKS)],
+    "debugger": [
+        ("fix the bug in {0}", CODE), ("{0} throws an exception, please fix it", CODE),
+        ("I get {0} when I run my code", ERRORS), ("debug and repair {0}", CODE),
+        ("{0} crashes, make it work", CODE), ("why does {0} give the wrong answer?", CODE),
+        ("{0} stopped working", CODE), ("my program fails with {0}", ERRORS),
+        ("how do I get rid of {0}?", ERRORS), ("{0} never finishes, what is happening?", CODE),
+        ("{0} doesn't work, find the cause and fix it", CODE), ("{0} is broken", CODE),
+        ("I keep seeing {0}", ERRORS), ("repair {0}", CODE),
+        ("{0} returns the wrong value", CODE), ("the app stops with {0}", ERRORS),
+        ("why am I getting {0}?", ERRORS), ("{0} freezes when it starts", CODE),
+        ("{0} prints nothing when it should print a result", CODE),
+        ("solve {0} in my script", ERRORS), ("{0} fails every time I run it", CODE),
+        ("what causes {0} here?", ERRORS), ("troubleshoot {0}", CODE),
+        ("{0} raises an error", CODE),
+        ("there is {0} and I can't tell why", ERRORS), ("get {0} working again", CODE),
+        ("{0} worked before but not any more", CODE), ("I'm stuck on {0}", ERRORS),
+        ("{0} gives different results each time", CODE), ("it ends with {0}", ERRORS),
+        ("nothing comes out of {0}", CODE), ("find what is causing {0}", ERRORS),
+        ("{0} gets stuck half way", CODE), ("{0} shows up when I start the program", ERRORS),
+        ("{0} should return ten but returns nine", CODE), ("fix {0} for me", ERRORS)],
+    "analyst": [
+        ("analyse {0}", DATA), ("which {0} has the highest total?", GROUPS),
+        ("what is the average in {0}?", DATA), ("which {0} did best?", GROUPS),
+        ("how many entries are in {0}?", DATA), ("what is the total of {0}?", DATA),
+        ("which {0} has the lowest value?", GROUPS), ("what trends are there in {0}?", DATA),
+        ("what does {0} show?", DATA), ("give me the totals by {0}", GROUPS),
+        ("compare the results for each {0}", GROUPS), ("find the highest number in {0}", DATA),
+        ("add up {0}", DATA), ("how much did sales change per {0}?", GROUPS),
+        ("what percentage does each {0} make up?", GROUPS), ("what can we learn from {0}?", DATA),
+        ("according to {0}, what happened?", DATA), ("which {0} grew the most?", GROUPS),
+        ("sort out which {0} costs the most", GROUPS), ("calculate the sum of {0}", DATA),
+        ("what are the main findings in {0}?", DATA), ("is there a pattern in {0}?", DATA),
+        ("answer a question about {0}", DATA), ("how many sales came from each {0}?", GROUPS),
+        ("list every {0} from highest to lowest", GROUPS), ("count the rows in {0}", DATA),
+        ("what is the lowest value in {0}?", DATA), ("work out the total per {0}", GROUPS),
+        ("is one {0} doing better than the others?", GROUPS),
+        ("are there any unusual values in {0}?", DATA), ("how has {0} changed over time?", DATA),
+        ("which {0} is above average?", GROUPS), ("look at {0} and tell me what stands out", DATA),
+        ("what does {0} say about costs?", DATA), ("find the date mentioned in {0}", DATA),
+        ("what is the difference between each {0}?", GROUPS)],
     "reviewer": [
         ("review {0}", CODE), ("find the bugs in {0}", CODE), ("is {0} correct?", CODE),
         ("check {0} for mistakes", CODE), ("is there anything wrong with {0}?", CODE),
@@ -213,7 +343,13 @@ PHRASES = {
         ("tell me if {0} is right", CODE), ("spot any errors in {0}", CODE),
         ("double check {0} before I merge", CODE), ("will {0} fail with bad input?", CODE),
         ("give me feedback on {0}", CODE), ("can you see a problem in {0}?", CODE),
-        ("audit {0}", CODE)],
+        ("audit {0}", CODE), ("does {0} look right to you?", CODE),
+        ("would you approve {0}?", CODE), ("is {0} good enough to release?", CODE),
+        ("are there mistakes in {0}?", CODE), ("critique {0}", CODE),
+        ("what could go wrong with {0}?", CODE), ("does {0} follow good practice?", CODE),
+        ("can {0} be attacked?", CODE), ("point out the weak spots in {0}", CODE),
+        ("does {0} do what it should?", CODE), ("have a look at {0} for bugs", CODE),
+        ("is the logic in {0} sound?", CODE)],
     "writer": [
         ("write an email to {0}", PEOPLE), ("summarise {0}", TEXT),
         ("correct the spelling in {0}", TEXT), ("rewrite {0} in a formal tone", TEXT),
@@ -226,7 +362,13 @@ PHRASES = {
         ("draft an invitation for {0}", PEOPLE), ("reword {0} in plain English", TEXT),
         ("write an apology to {0}", PEOPLE), ("edit {0} so it reads better", TEXT),
         ("compose a complaint to {0}", PEOPLE), ("write an introduction for {0}", TEXT),
-        ("condense {0} into one sentence", TEXT)],
+        ("condense {0} into one sentence", TEXT),
+        ("write a letter to {0}", PEOPLE), ("make {0} more persuasive", TEXT),
+        ("write a paragraph about {0}", THINGS), ("check the punctuation in {0}", TEXT),
+        ("write a message asking {0} for help", PEOPLE), ("finish {0} for me", TEXT),
+        ("write a headline about {0}", THINGS), ("tidy up {0}", TEXT),
+        ("write a reminder to {0}", PEOPLE), ("make {0} sound more professional", TEXT),
+        ("write a short story about {0}", THINGS), ("simplify the language in {0}", TEXT)],
     "assistant": [
         ("tell me about {0}", THINGS), ("what is the history of {0}?", THINGS),
         ("how are you today? I was reading about {0}", THINGS),
@@ -240,7 +382,13 @@ PHRASES = {
         ("what time should I get up tomorrow?", None), ("when did {0} start?", THINGS),
         ("is {0} good for me?", THINGS), ("thanks, that was helpful", None),
         ("help me plan a day out", None), ("give me a fun fact about {0}", THINGS),
-        ("how old is {0}?", THINGS)],
+        ("how old is {0}?", THINGS),
+        ("do you like {0}?", THINGS), ("what is {0}?", THINGS), ("good night", None),
+        ("where does {0} come from?", THINGS), ("I want to talk about {0}", THINGS),
+        ("what should I do this weekend?", None), ("forget what I said about {0}", THINGS),
+        ("what is the best thing about {0}?", THINGS), ("how do I clean my kitchen?", None),
+        ("give me some advice about {0}", THINGS), ("how does {0} work?", THINGS),
+        ("which is better, {0} or something else?", THINGS)],
 }
 AGENTS = tuple(PHRASES)
 OPENERS = ("", "", "", "please ", "can you ", "could you ", "hi, ", "hey ", "I'd like you to ")
@@ -277,17 +425,17 @@ class RoutingData:
 
     @staticmethod
     def train():
-        return generate(800, 11, "train") + _listed(CLEAR, "clear")
+        return generate(1200, 11, "train") + _listed(CLEAR, "clear")
 
     @classmethod
     def everything(cls):
         """For the router in use. CIE needs to hold patterns back to choose settings,
         but once they are chosen the router can learn from all of them."""
-        return cls.train() + generate(400, 22, "dev") + generate(400, 33, "check")
+        return cls.train() + generate(600, 22, "dev") + generate(600, 33, "check")
 
     @staticmethod
     def dev():
-        return generate(300, 22, "dev")
+        return generate(450, 22, "dev")
 
     @staticmethod
     def golden():
