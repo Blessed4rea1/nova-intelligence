@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .contracts import (
     ProviderAuthenticationError,
+    ProviderConnectionError,
     ProviderError,
     ProviderHTTPError,
     ProviderProtocolError,
@@ -157,7 +158,9 @@ def post_json(url, payload, headers, timeout, use_environment_proxy=True):
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
             raise ProviderTimeoutError("Provider request timed out") from exc
-        raise ProviderError("Could not connect to provider") from exc
+        # urllib raises this only while connecting and sending. A connection lost
+        # later is an OSError, and the provider may then still be working.
+        raise ProviderConnectionError("Could not connect to provider") from exc
 
     except OSError as exc:
         raise ProviderError("Provider connection failed") from exc
