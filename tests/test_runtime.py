@@ -17,7 +17,7 @@ from nova_intelligence.orchestration import (
 from nova_intelligence.providers import ChatProvider, ProviderRouter
 
 
-AGENTS = ("analyst", "coder", "debugger", "llm", "planner", "reader", "reviewer", "writer")
+AGENTS = ("analyst", "coder", "debugger", "editor", "llm", "planner", "reader", "reviewer", "writer")
 
 
 class FakeProvider(ChatProvider):

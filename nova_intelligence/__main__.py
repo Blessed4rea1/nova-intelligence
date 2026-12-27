@@ -1,10 +1,14 @@
-"""python -m nova_intelligence "your request" [--file FILE | --read FILE]
+"""python -m nova_intelligence "your request" [--file FILE | --read FILE | --edit FILE]
+python -m nova_intelligence --undo
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
 
 With --read, NOVA opens the file itself, once you approve it, and Document Reader
 answers from it. Unlike --file, the file can be longer than the model can take.
+
+With --edit, the model rewrites a small file, and NOVA shows every changed line and
+saves it only if you approve. --undo puts the file back the same way.
 """
 
 import argparse
@@ -16,10 +20,11 @@ import time
 import uuid
 
 from nova_intelligence.cie.engine import CIE
-from nova_intelligence.orchestration import (ContextAuthority, ReadFile, Task, TaskLog,
-                                             ToolRegistry, ask_at_terminal)
-from nova_intelligence.orchestration.specialists import MAX_INPUT_BYTES
-from nova_intelligence.orchestration.workflows import ReadDocument
+from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, ReadFile,
+                                             Task, TaskLog, ToolRefused, ToolRegistry,
+                                             UndoChange, ask_at_terminal)
+from nova_intelligence.orchestration.specialists import MAX_INPUT_BYTES, EditorAgent
+from nova_intelligence.orchestration.workflows import EditDocument, ReadDocument, UndoEdit
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -32,11 +37,13 @@ AGENTS = {
     "writer": "writes or edits text",
     "llm": "answers general questions",
 }
-# Whoever is at the keyboard may use these agents and --read, and nothing else: no
+# Whoever is at the keyboard may use these agents, --read, --edit and --undo, and nothing else: no
 # cloud model, no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
-          + ["tool:read_file", "agent:reader"]}
+          + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
+             "tool:undo_change"]}
+NEWEST = "newest"
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
 LABELS = {
@@ -49,8 +56,9 @@ HINTS = {
     "PROVIDER_REQUEST_FAILED": "Check that the model is installed: ollama list",
     "PROVIDER_TIMEOUT": "It was not tried again. Try a shorter request.",
     "TASK_TIMEOUT": "It was not tried again. Try a shorter request.",
-    "INPUT_TOO_LONG": "analyst takes at most 1,500 bytes, the others {:,}.".format(
-        MAX_INPUT_BYTES),
+    "INPUT_TOO_LONG": "analyst takes at most 1,500 bytes, editor {:,}, the others {:,}. "
+                      "That counts the request and the file.".format(
+                          EditorAgent.MAX_INPUT_BYTES, MAX_INPUT_BYTES),
 }
 
 
@@ -145,7 +153,7 @@ def printable(text):
 
 def present(result):
     if not result.success:
-        print("No answer: {} ({})".format(result.error_message, result.error_code))
+        print("Not done: {} ({})".format(result.error_message, result.error_code))
         if result.error_code in HINTS:
             print(HINTS[result.error_code])
         return 1
@@ -161,30 +169,70 @@ def present(result):
     return 0
 
 
+def run_with_tools(args, ask, provider, tools, workflow, task_input):
+    """Run a workflow whose tools may open files in the chosen folders."""
+    registry = ToolRegistry()
+    try:
+        for tool, extra in tools:
+            registry.register(tool(args.folder or ["."], *extra))
+    except ValueError as exc:
+        raise Problem("{}. Use --folder to choose where NOVA may look".format(exc)) from exc
+    registry.seal()
+    authority = ContextAuthority(POLICY)
+    with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
+        runtime = NovaRuntime(ProviderRouter({"ollama": provider}), authority=authority,
+                              task_log=log, tools=registry,
+                              ask=lambda request: ask_at_terminal(request, ask))
+        return runtime.execute(Task(workflow.NAME + "-" + uuid.uuid4().hex[:12],
+                                    workflow.NAME, task_input, {}), authority.issue(USER))
+
+
+def backups(args):
+    return Backups(os.path.join(args.data, ".nova-backups"))
+
+
+def edit_document(args, ask, provider):
+    request = args.request if args.request is not None else ask("What should change? ")
+    check_input(request, None)
+    print("You will be asked twice: to read the file, then to make the change.", flush=True)
+    result = run_with_tools(args, ask, provider, [(ReadFile, ()), (ChangeFile, (backups(args),))],
+                            EditDocument, {"request": request, "path": os.path.abspath(args.edit)})
+    if not result.success:
+        return present(result)
+    print("Changed {}\nTo put it back, use --undo {}".format(
+        printable(result.output["path"]), result.output["change"]))
+    return 0
+
+
+def undo(args, ask, provider):
+    if args.request is not None:
+        raise Problem("--undo takes no request")
+    kept = backups(args)
+    change = kept.latest() if args.undo == NEWEST else args.undo
+    if change is None:
+        raise Problem("there is no change to undo. A file edited since NOVA changed it is left "
+                      "alone, but its earlier version is still in {}".format(kept.folder))
+    result = run_with_tools(args, ask, provider, [(UndoChange, (kept,))], UndoEdit,
+                            {"change": change})
+    if not result.success:
+        return present(result)
+    print("Put back {}\nTo bring the change back, use --undo {}".format(
+        printable(result.output["path"]), result.output["change"]))
+    return 0
+
+
 def read_document(args, ask, provider):
     request = args.request if args.request is not None else ask("What do you want to know? ")
     check_input(request, None)
     if len(request.encode("utf-8")) > ReadDocument.MAX_REQUEST_BYTES:
         raise Problem("the question is over {:,} bytes".format(ReadDocument.MAX_REQUEST_BYTES))
-    try:
-        tools = ToolRegistry()
-        tools.register(ReadFile(args.folder or ["."]))
-        tools.seal()
-    except ValueError as exc:
-        raise Problem("{}. Use --folder to choose where NOVA may read".format(exc)) from exc
-    authority = ContextAuthority(POLICY)
-    with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
-        runtime = NovaRuntime(ProviderRouter({"ollama": provider}), authority=authority,
-                              task_log=log, tools=tools,
-                              ask=lambda request: ask_at_terminal(request, ask))
-        task = Task("read-" + uuid.uuid4().hex[:12], ReadDocument.NAME,
-                    {"request": request, "path": os.path.abspath(args.read)}, {})
-        result = runtime.execute(task, authority.issue(USER))
-        code = present(result)
-        if result.success and not result.output["complete"]:
-            print("The file is long, so the model saw only the parts that share the most "
-                  "words with your question.\nThe answer may miss something.")
-        return code
+    result = run_with_tools(args, ask, provider, [(ReadFile, ())], ReadDocument,
+                            {"request": request, "path": os.path.abspath(args.read)})
+    code = present(result)
+    if result.success and not result.output["complete"]:
+        print("The file is long, so the model saw only the parts that share the most "
+              "words with your question.\nThe answer may miss something.")
+    return code
 
 
 def handle(args, ask, provider):
@@ -192,6 +240,10 @@ def handle(args, ask, provider):
         raise Problem("{} is not a folder".format(args.data))
     if args.read is not None:
         return read_document(args, ask, provider)
+    if args.edit is not None:
+        return edit_document(args, ask, provider)
+    if args.undo is not None:
+        return undo(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -225,22 +277,26 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--file", help="a UTF-8 text file to work on, such as code or a table")
     files.add_argument("--read", metavar="FILE",
                        help="a document to answer from. NOVA opens it after you approve")
+    files.add_argument("--edit", metavar="FILE",
+                       help="a small file to change. You see every changed line first")
+    files.add_argument("--undo", nargs="?", const=NEWEST, metavar="CHANGE",
+                       help="put a file back as it was before a change (default: the newest)")
     parser.add_argument("--folder", action="append",
-                        help="where --read may look (default: the current folder). Repeat "
-                             "it for more")
+                        help="where --read, --edit and --undo may look (default: the current "
+                             "folder). Repeat it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",
-                        help="where nova_tasks.db and nova_router.db are kept")
+                        help="where nova_tasks.db, nova_router.db and backups are kept")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # an old console can't show every character
-            stream.reconfigure(errors="replace")
+            stream.reconfigure(errors="backslashreplace")
     try:
         return handle(args, ask, provider or OllamaProvider(args.model, temperature=0))
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.")
         return 1
-    except (Problem, RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+    except (Problem, ToolRefused, RuntimeError, OSError, sqlite3.DatabaseError) as exc:
         print("error: {}".format(exc), file=sys.stderr)
         return 2
 

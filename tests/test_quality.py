@@ -10,6 +10,10 @@ from nova_intelligence.quality import QUESTIONS, mark
 BY_ID = {q.id: q for q in QUESTIONS}
 
 
+def edited(text):
+    return "<file>\n{}\n</file>".format(text.rstrip("\n"))
+
+
 def block(code, note=""):
     return "```python\n{}```\n{}".format(code, note)
 
@@ -121,6 +125,11 @@ class TestMarking(unittest.TestCase):
                     if q.agent == "coder":
                         good += arguments
                     bad = BAD.get(q.id, []) + [block(q.material)]
+                elif check == "file_is":
+                    good = [edited(text) for text in arguments]
+                    bad = [edited(q.material), arguments[0], "Done.", edited(arguments[0]) + "Done.",
+                           edited(arguments[0].replace("a", "e", 1)),
+                           edited(arguments[0].replace("sandwhiches", "sandwiches") + "x")]
                 elif q.agent == "reviewer":
                     if q.id.endswith("-bad"):
                         good = [verdict("PROBLEM", n) for n in q.checks[1][2]]

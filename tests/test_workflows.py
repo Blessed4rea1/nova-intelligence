@@ -149,6 +149,12 @@ class TestFailures(WorkflowBase):
         result = self.go(slow(DRAFT, 0.4), slow(OK, 0.4), time_limit=0.6)
         self.assertEqual(result.error_code, "TASK_TIMEOUT")
         self.assertLess(result.duration_ms, 2000)
+
+    def test_an_agent_that_timed_out_is_busy_until_it_ends(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.assertEqual(self.go(lambda: release.wait(60) and DRAFT, time_limit=0.3).error_code,
+                         "TASK_TIMEOUT")
         self.assertEqual(self.go(DRAFT, OK).error_code, "AGENT_BUSY")
 
     def test_very_long_agent_limits_still_work(self):

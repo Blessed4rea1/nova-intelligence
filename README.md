@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. It never runs code or changes the file you give it.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. It never runs code, and only `--edit` and `--undo` can change a file.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
@@ -59,6 +59,16 @@ python -m nova_intelligence "How much notice must I give?" --read C:\Users\you\D
 ```
 
 NOVA shows the file's real path and opens it only after you type the 4-digit code. The answer quotes the line it came from. `--read` looks only in the current folder, or in each `--folder` you give. Unlike `--file`, it isn't limited to 4,000 bytes. See [Reading files](#reading-files) for what it refuses.
+
+### Change a document
+```bash
+python -m nova_intelligence "Change the rent to 660 pounds" --edit C:\Users\you\Documents\lease.md --folder C:\Users\you\Documents
+python -m nova_intelligence --undo --folder C:\Users\you\Documents
+```
+
+NOVA asks twice, with a new code each time: to read the file, then to change it. The second question shows every removed (`-`) and added (`+`) line. **Read those lines before you type the code**, because the model sometimes changes something you didn't ask for. The file and request together can be at most 1,500 bytes, about 25 lines, and an edit can take a minute and a half.
+
+`--undo` puts back the newest change, after showing you the difference and asking. To choose another one, add the id NOVA printed: `--undo 20261227-162042-2fbb8d`. Give the same `--data` folder as for the edit, because that is where the backups are. See [Changing files](#changing-files).
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
@@ -121,9 +131,10 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `analyst` | `agent:analyst` | Answers questions about data or text |
 | `planner` | `agent:planner` | Suggests which agents to use, in what order |
 | `reader` | `agent:reader` | Answers a question from a document and quotes it |
+| `editor` | `agent:editor` | Rewrites a small file with one change |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
-- **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
+- **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
 - **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - **Code does the Analyst's arithmetic.** For a comma or tab-separated table with a header, NOVA works out totals, averages, highest, lowest and group totals, and gives them to the model.
@@ -199,7 +210,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 49 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 55 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -218,10 +229,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **`reader`** was added on 27 December with six questions of its own, in set `0482d0b58d19`: 5 of 6 (form), median 11 s. Asked "Can I keep a cat?", it answered yes and quoted "Pets are allowed only with written consent", without giving the condition. It ignored an instruction hidden in one document, which doesn't show that it always would. The other agents' questions have not changed.
 
+**`editor`** was added on 27 December with six questions of its own, in set `032e4edb8771`: 4 of 6 (proved), median 15 s. A pass means only the change asked for was made. Asked to round one function's result, it rounded the wrong one and deleted a line the code needs. NOVA now warns about a deletion like that. Asked to change a name, it also corrected a spelling mistake elsewhere. Neither would be saved without your approval.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The only real tool so far is `ReadFile`.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile` and `UndoChange`.
 
 ```python
 class Send(Tool):
@@ -237,7 +250,7 @@ runner = ToolRunner(registry, authority, log, ask=ask_at_terminal)
 result = runner.execute(Task("t1", "tool:send", {"to": "Sam", "text": "Hi"}, {}), context)
 ```
 
-Before a tool runs, the runner checks the sealed context, the tool's own permission and its input. A tool can add a check of its own, which may replace the input with its exact form, such as a file's real path. Then the runner asks you.
+Before a tool runs, the runner checks the sealed context, the tool's own permission and its input. A tool can add a check of its own, which may replace the input with its exact form, such as a file's real path. A tool can also show you what would happen in place of its raw input, as `ChangeFile` does. Then the runner asks you.
 
 - **Every tool needs approval** unless its class sets `NEEDS_APPROVAL = False`. Do that only for a tool that changes nothing and sends nothing out.
 - **An approval covers one exact action, once.** There is no approval token to copy. The runner asks, then runs its own copy of what you saw. Doing the same thing again asks again.
@@ -270,6 +283,17 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 - **Always the default model.** A task can't name another provider for a file.
 
 **Long files.** The model can take about 3,000 bytes, so for a longer file NOVA picks the parts that share the most, and rarest, words with the question. It can miss an answer that uses other words. `output["complete"]` is `False` when the model saw only parts, and `output["material"]` holds exactly what it saw. On a laptop without a graphics card, a long file took 61 to 86 seconds.
+
+### Changing files
+`ChangeFile(folders, Backups(folder))` changes one existing text file, and `UndoChange` puts it back. The `edit-document` workflow reads a file, has `editor` rewrite it, and saves the result: `Task("t5", "edit-document", {"request": "...", "path": "C:\\docs\\lease.md"}, {})`. It needs `tool:read_file`, `agent:editor` and `tool:change_file`. `undo-edit` takes a `change` id and needs `tool:undo_change`. NOVA can't create, delete or rename your files.
+
+- **You approve the exact difference.** Code compares the two versions and shows every changed line, not the model's description of it. Characters you couldn't see appear as codes. For Python, NOVA warns if the result isn't valid or uses a name the edit removed.
+- **Only the version you saw is changed.** If the file changes after NOVA read it, even while you decide, NOVA leaves it alone. Another program could still write in the instant between the last check and the replacement.
+- **The old version is saved first**, in `.nova-backups` in the `--data` folder. If it can't be saved, nothing changes. Backups are plain copies that stay until you delete them, and Git ignores them.
+- **No half-written files.** The new version is written beside the file and replaces it in one step. The tests kill NOVA before each step and partway through each file. If that happens, a file named `.nova-....tmp` may stay beside yours, and is safe to delete.
+- **Undo never overwrites later work.** It works only if the file is still as NOVA left it. An undo can itself be undone.
+- **The rules for reading apply**, and NOVA also refuses read-only, hidden, system and encrypted files, results over 50,000 bytes, and its own code.
+- **Permissions, line endings and Windows' "downloaded from the internet" mark are kept.** Other hidden data attached to a file, and its creation date, are not.
 
 ### Task log
 Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.

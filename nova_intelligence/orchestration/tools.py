@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from .authority import ContextAuthority
 from .contracts import ExecutionContext, ExecutionResult, Task, validate_time_limit
@@ -56,6 +56,11 @@ class Tool(ABC):
         and run, such as a file's real path, or raise ToolRefused. Change nothing."""
         return args
 
+    def preview(self, args: dict) -> Optional[list]:
+        """Lines that show a person what would happen, in place of the input. They must
+        leave nothing out. None shows the input itself."""
+        return None
+
     @abstractmethod
     def run(self, args: dict) -> Any:
         """Do it, and return JSON-compatible data. Raise ToolRefused to give a reason."""
@@ -64,6 +69,7 @@ class Tool(ABC):
 @dataclass(frozen=True)
 class _Entry:
     check: Callable
+    preview: Callable
     run: Callable
     description: str
     fields: Mapping
@@ -103,8 +109,9 @@ class ToolRegistry:
             raise ValueError("FIELDS must map field names to str, int or bool")
         if not isinstance(tool.NEEDS_APPROVAL, bool):
             raise ValueError("NEEDS_APPROVAL must be True or False")
-        self._tools[name] = _Entry(tool.check, tool.run, tool.DESCRIPTION, dict(tool.FIELDS),
-                                   tool.NEEDS_APPROVAL, validate_time_limit(tool.TIME_LIMIT))
+        self._tools[name] = _Entry(tool.check, tool.preview, tool.run, tool.DESCRIPTION,
+                                   dict(tool.FIELDS), tool.NEEDS_APPROVAL,
+                                   validate_time_limit(tool.TIME_LIMIT))
         return name
 
     def get(self, name):
@@ -124,16 +131,27 @@ class ApprovalRequest:
     args: Mapping
     principal: str
     task_id: str
+    preview: Optional[tuple] = None  # shown in place of args, see Tool.preview
 
     def text(self):
-        """All of it, for showing on a screen. Nothing is shortened. repr() shows
-        line breaks, control characters and text-direction marks as codes, so the
-        input can't disguise itself."""
+        """All of it, for showing on a screen. Nothing is shortened. Line breaks,
+        control characters and text-direction marks appear as codes, so the input
+        can't disguise itself."""
         lines = ["{} wants to use {}".format(*map(repr, (self.principal, self.tool))),
                  "What it does: " + self.description,
                  "Task: {!r}".format(self.task_id)]
-        lines += ["  {} = {!r}".format(k, v) for k, v in self.args.items()]
+        if self.preview is None:
+            lines += ["  {} = {!r}".format(k, v) for k, v in self.args.items()]
+        else:
+            lines += map(visible, self.preview)
         return "\n".join(lines)
+
+
+def visible(line):
+    """One line of text with everything that can't be seen written as a code."""
+    kept = line.rstrip(" ")
+    return "".join(c if c.isprintable() else "<U+{:04X}>".format(ord(c)) for c in kept
+                   ) + "<space>" * (len(line) - len(kept))
 
 
 def ask_at_terminal(request, read=input, write=print):
@@ -231,6 +249,8 @@ class ToolRunner:
             return refuse(*BUSY)
         try:
             args = dict(entry.check(dict(args)))
+            preview = entry.preview(dict(args)) if entry.needs_approval else None
+            preview = None if preview is None else tuple(preview)
         except ToolRefused as exc:
             return refuse("TOOL_REFUSED", str(exc))
         except Exception:
@@ -244,7 +264,7 @@ class ToolRunner:
             try:
                 refusal = self._refusal(ApprovalRequest(
                     task.agent, entry.description, MappingProxyType(dict(args)),
-                    context.principal, task.task_id))
+                    context.principal, task.task_id, preview))
             except BaseException:  # Ctrl+C at the question
                 refuse("APPROVAL_FAILED", "The question was interrupted")
                 raise
