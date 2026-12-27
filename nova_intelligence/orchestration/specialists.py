@@ -173,6 +173,30 @@ class ReaderAgent(SpecialistAgent):
     )
 
 
+class EditorAgent(SpecialistAgent):
+    """Rewrites a small file with one change. Code compares the two versions and a
+    person approves the difference, because the model also changes things it was
+    not asked to."""
+
+    NAME = "editor"
+    REQUIRED_PERMISSIONS = frozenset({"agent:editor"})
+    # It has to write the whole file out again: 1,400 bytes took 92 s.
+    MAX_INPUT_BYTES = 1500
+    INSTRUCTIONS = (
+        "You edit a file. Make only the change asked for and keep every other character "
+        "the same, even if you see another mistake. Reply with the complete new file "
+        "between a line <file> and a line </file>, and nothing else."
+    )
+
+    def read_answer(self, response):
+        found = re.fullmatch(r"\s*<file>\n(.*)\n</file>\s*", response, re.S)
+        # Cut off, explained instead of done, or with NOVA's own tag copied in.
+        if found is None or re.search(r"</?material-[0-9a-f]{12}>", found[1]):
+            raise UnusableAnswer("EDIT_UNREADABLE", "The model did not return the edited file "
+                                 "in the form asked for")
+        return {"text": found[1]}
+
+
 # The only steps a plan may use: every specialist that needs no file, and the workflow.
 PLAN_STEPS = {
     "coder": "writes or edits Python code",
@@ -231,4 +255,4 @@ class PlannerAgent(SpecialistAgent):
 
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
-               PlannerAgent, ReaderAgent)
+               PlannerAgent, ReaderAgent, EditorAgent)

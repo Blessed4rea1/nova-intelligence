@@ -106,4 +106,50 @@ class ReadDocument(Workflow):
         return {"response": answer, "material": material, "complete": complete}
 
 
-WORKFLOWS = (ReviewedCode, ReadDocument)
+def in_style_of(old, new):
+    """Give new the line endings of old, and its empty lines at the start and end."""
+    new = new.replace("\r\n", "\n").strip("\n")
+    plain = old.replace("\r\n", "\n")
+    start = plain[:len(plain) - len(plain.lstrip("\n"))]
+    end = plain[len(plain.rstrip("\n")):]
+    new = start + new + end
+    return new.replace("\n", "\r\n") if old.count("\r\n") * 2 > old.count("\n") else new
+
+
+class EditDocument(Workflow):
+    """Reads one small file, has the model rewrite it with a change, and saves it.
+
+    A person approves the reading, then the exact difference. The file is replaced
+    only if it is still the version that was read.
+    """
+
+    NAME = "edit-document"
+    AGENTS = ("tool:read_file", "editor", "tool:change_file")
+
+    def steps(self, task_input):
+        if set(task_input) != {"request", "path"}:
+            raise ValueError("needs exactly a request and a path")
+        request, path = task_input["request"], task_input["path"]
+        if not request.strip():
+            raise ValueError("the request is empty")
+        found = yield "tool:read_file", {"path": path}
+        old = found["text"]
+        edited = yield "editor", {"request": request, "material": old.replace("\r\n", "\n")}
+        done = yield "tool:change_file", {"path": path, "sha256": found["sha256"],
+                                          "text": in_style_of(old, edited["text"])}
+        return dict(done)
+
+
+class UndoEdit(Workflow):
+    """Puts a file back as it was before one change, once a person has approved it."""
+
+    NAME = "undo-edit"
+    AGENTS = ("tool:undo_change",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"change"}:
+            raise ValueError("needs exactly the id of a change")
+        return dict((yield "tool:undo_change", {"change": task_input["change"]}))
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit)

@@ -24,6 +24,8 @@ class Recorder(ChatProvider):
         self.sent.append(messages)
         if self.wait:
             self.wait.wait(30)
+        if "<file>" in messages[0]["content"]:  # the editor needs its own form
+            return "<file>\nedited\n</file>"
         return "1. coder: an answer that is also a plan"
 
 

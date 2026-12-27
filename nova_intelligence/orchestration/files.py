@@ -1,4 +1,4 @@
-"""Read-only access to text files in folders the user chose.
+"""Reading text files, only in folders the user chose. See changes.py for writing.
 
 The checks run before anyone is asked, so the approval shows the file's real
 path, and again after it is opened. They rely on plain rules: a file is refused
@@ -6,6 +6,7 @@ unless it is clearly fine. They can't recognise every secret, which is one
 reason every read still needs approval.
 """
 
+import hashlib
 import os
 import re
 import stat
@@ -34,13 +35,28 @@ def _inside(path, folder):
     return path[len(start):].split(os.sep) if path.startswith(start) else None
 
 
-class ReadFile(Tool):
-    """Returns the text of one file. ``folders`` comes from the application, never
-    from a request."""
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
 
-    NAME = "read_file"
-    DESCRIPTION = "Reads one text file so NOVA can answer questions about it. Changes nothing"
-    FIELDS = {"path": str}
+
+def to_text(data):
+    """Decode a file's bytes, or refuse them."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ToolRefused("The file is not UTF-8 text")
+    if "\0" in text:
+        raise ToolRefused("The file is not text")
+    if not text.strip():
+        raise ToolRefused("The file is empty")
+    if SECRETS.search(text):
+        raise ToolRefused("The file seems to hold a password or key")
+    return text
+
+
+class FileTool(Tool):
+    """Base for tools that open files. ``folders`` comes from the application, never
+    from a request."""
 
     def __init__(self, folders):
         if isinstance(folders, (str, bytes)) or not folders:
@@ -55,9 +71,6 @@ class ReadFile(Tool):
                 raise ValueError("{} is too wide: choose a folder inside your own "
                                  "user folder".format(folder))
             self._folders.append(real)
-
-    def check(self, args):
-        return {"path": self._real_path(args["path"])}
 
     def _real_path(self, path):
         # Text rules come first: merely looking at a path like \\server\share
@@ -97,8 +110,8 @@ class ReadFile(Tool):
             raise ToolRefused("The file is over {:,} bytes".format(MAX_FILE_BYTES))
         return real
 
-    def run(self, args):
-        path = args["path"]
+    def _bytes(self, path):
+        """Read a path that _real_path returned."""
         try:
             with open(path, "rb") as file:
                 # The file opened must still be the one that was checked and approved.
@@ -110,14 +123,19 @@ class ReadFile(Tool):
             raise ToolRefused("The file can't be opened")
         if len(data) > MAX_FILE_BYTES:
             raise ToolRefused("The file is over {:,} bytes".format(MAX_FILE_BYTES))
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            raise ToolRefused("The file is not UTF-8 text")
-        if "\0" in text:
-            raise ToolRefused("The file is not text")
-        if not text.strip():
-            raise ToolRefused("The file is empty")
-        if SECRETS.search(text):
-            raise ToolRefused("The file seems to hold a password or key")
-        return {"text": text}
+        return data
+
+
+class ReadFile(FileTool):
+    """Returns the text of one file, and a fingerprint of the version it read."""
+
+    NAME = "read_file"
+    DESCRIPTION = "Reads one text file so NOVA can work on it. Changes nothing"
+    FIELDS = {"path": str}
+
+    def check(self, args):
+        return {"path": self._real_path(args["path"])}
+
+    def run(self, args):
+        data = self._bytes(args["path"])
+        return {"text": to_text(data), "sha256": digest(data)}
