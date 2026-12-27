@@ -7,7 +7,7 @@ and accepts only the agents and tools (``tool:<name>``) listed in ``AGENTS``, in
 end early. If a step fails, the orchestrator ends the workflow.
 """
 
-from .passages import select
+from .passages import select, select_notes
 from .specialists import code_blocks, verdict_of
 from .task_critic import FAILED, UNPROVEN, check_code, status_of
 
@@ -224,4 +224,65 @@ class ReadPage(ReadDocument):
         return {"response": answer, "material": material, "complete": complete, **found}
 
 
-WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage)
+class Remember(Workflow):
+    """Saves one note in the requester's own words, once a person has approved it. No
+    model takes part."""
+
+    NAME = "remember"
+    AGENTS = ("tool:save_memory",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"text"}:
+            raise ValueError("needs exactly a text")
+        return dict((yield "tool:save_memory", {"text": task_input["text"]}))
+
+
+class ListMemories(Workflow):
+    NAME = "list-memories"
+    AGENTS = ("tool:read_memories",)
+
+    def steps(self, task_input):
+        if task_input:
+            raise ValueError("takes no input")
+        return dict((yield "tool:read_memories", {}))
+
+
+class Forget(Workflow):
+    """Deletes one note, once a person has approved it."""
+
+    NAME = "forget"
+    AGENTS = ("tool:forget_memory",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"id"}:
+            raise ValueError("needs exactly the number of a memory")
+        return dict((yield "tool:forget_memory", {"id": task_input["id"]}))
+
+
+class Recall(ReadDocument):
+    """Answers a question from the saved notes. The response is None if there are none.
+
+    A note can't start a step or save another note, whatever it says.
+    """
+
+    NAME = "recall"
+    AGENTS = ("tool:read_memories", "memory-keeper")
+    # About 20 notes. Given 3,000 bytes, the model said the right one was missing.
+    MAX_NOTES_BYTES = 1000
+
+    def steps(self, task_input):
+        if set(task_input) != {"request"}:
+            raise ValueError("needs exactly a request")
+        request = task_input["request"]
+        self.budget(request)  # refuses a request that is empty or too long
+        notes = (yield "tool:read_memories", {})["memories"]
+        if not notes:
+            return {"response": None, "material": "", "complete": True}
+        material, complete = select_notes(["{saved}: {text}".format(**n) for n in notes],
+                                          request, self.MAX_NOTES_BYTES)
+        answer = (yield "memory-keeper", {"request": request, "material": material})["response"]
+        return {"response": answer, "material": material, "complete": complete}
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage,
+             Remember, ListMemories, Forget, Recall)

@@ -3,6 +3,8 @@ python -m nova_intelligence --test FILE
 python -m nova_intelligence --undo
 python -m nova_intelligence --operate "your question"
 python -m nova_intelligence --web ADDRESS "your question"
+python -m nova_intelligence --remember "something about you" | --recall "your question"
+python -m nova_intelligence --memories | --forget NUMBER
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -21,6 +23,9 @@ or the free disk space, and NOVA runs it if you approve. None of them changes an
 
 With --web, NOVA fetches the one public page you name, once you approve it, and Researcher
 answers from it. It follows no links, and asks again if the page moved to another site.
+
+With --remember, NOVA saves your exact words if you approve. --recall answers from them,
+--memories lists them and --forget deletes one if you approve. They stay on this computer.
 """
 
 import argparse
@@ -33,13 +38,15 @@ import uuid
 
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, FetchPage,
-                                             ReadFile,
-                                             RunCommand, RunTests, Task, TaskLog, ToolRefused, ToolRegistry,
-                                             UndoChange, ask_at_terminal)
+                                             ForgetMemory, Memories, ReadFile, ReadMemories,
+                                             RunCommand, RunTests, SaveMemory, Task, TaskLog,
+                                             ToolRefused, ToolRegistry, UndoChange,
+                                             ask_at_terminal)
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
                                                          TesterAgent)
-from nova_intelligence.orchestration.workflows import (EditDocument, Operate, ReadDocument,
-                                                       ReadPage, TestCode, UndoEdit)
+from nova_intelligence.orchestration.workflows import (EditDocument, Forget, ListMemories,
+                                                       Operate, ReadDocument, ReadPage,
+                                                       Recall, Remember, TestCode, UndoEdit)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -53,16 +60,19 @@ AGENTS = {
     "llm": "answers general questions",
 }
 # Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test,
-# --operate and --web, and nothing else: no cloud model, no Planner and no ALIA.
+# --operate, --web and NOVA's memory, and nothing else: no cloud model, no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
              "tool:undo_change", "agent:tester", "tool:run_tests",
              "agent:operator", "tool:run_command",
-             "agent:researcher", "tool:fetch_page"]}
+             "agent:researcher", "tool:fetch_page",
+             "tool:save_memory", "tool:read_memories", "tool:forget_memory",
+             "agent:memory-keeper"]}
 NEWEST = "newest"
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
+NO_MEMORIES = "NOVA remembers nothing yet. Use --remember to save something."
 MAX_SITES = 4  # when a page keeps moving to another site
 LABELS = {
     "failed": "FAILED. An automatic check proved something wrong. Not true of this answer:",
@@ -334,6 +344,63 @@ def read_page(args, ask, provider):
     return code
 
 
+def memories(args):
+    return Memories(os.path.join(args.data, "nova_memory.db"))
+
+
+def remember(args, ask, provider):
+    text = args.request if args.request is not None else ask("What should NOVA remember? ")
+    result = run_with_tools(args, ask, provider, [], Remember, {"text": text},
+                            [SaveMemory(memories(args))])
+    if not result.success:
+        return present(result)
+    print("Saved as memory {0}. To delete it, use --forget {0}".format(result.output["id"]))
+    return 0
+
+
+def list_memories(args, ask, provider):
+    if args.request is not None:
+        raise Problem("--memories takes no request. To ask about them, use --recall")
+    result = run_with_tools(args, ask, provider, [], ListMemories, {},
+                            [ReadMemories(memories(args))])
+    if not result.success:
+        return present(result)
+    for note in result.output["memories"]:
+        print("{:>4}  {}  {}".format(note["id"], note["saved"], printable(note["text"])))
+    if not result.output["memories"]:
+        print(NO_MEMORIES)
+    return 0
+
+
+def forget(args, ask, provider):
+    if args.request is not None:
+        raise Problem("--forget takes only a number. --memories shows them")
+    result = run_with_tools(args, ask, provider, [], Forget, {"id": args.forget},
+                            [ForgetMemory(memories(args))])
+    if not result.success:
+        return present(result)
+    print("Forgotten.")
+    return 0
+
+
+def recall(args, ask, provider):
+    request = args.request if args.request is not None else ask("What do you want to know? ")
+    check_input(request, None)
+    if len(request.encode("utf-8")) > Recall.MAX_REQUEST_BYTES:
+        raise Problem("the question is over {:,} bytes".format(Recall.MAX_REQUEST_BYTES))
+    result = run_with_tools(args, ask, provider, [], Recall, {"request": request},
+                            [ReadMemories(memories(args))])
+    if result.success and result.output["response"] is None:
+        print(NO_MEMORIES)
+        return 1
+    code = present(result)
+    if result.success and not result.output["complete"]:
+        print("NOVA remembers more than the model can use at once, so it saw only the "
+              "memories that share the most words with your question.\n"
+              "The answer may miss something.")
+    return code
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
@@ -349,6 +416,14 @@ def handle(args, ask, provider):
         return operate(args, ask, provider)
     if args.web is not None:
         return read_page(args, ask, provider)
+    if args.remember:
+        return remember(args, ask, provider)
+    if args.memories:
+        return list_memories(args, ask, provider)
+    if args.forget is not None:
+        return forget(args, ask, provider)
+    if args.recall:
+        return recall(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -393,12 +468,20 @@ def main(argv=None, ask=input, provider=None):
                             "the free disk space. You see the exact command first")
     files.add_argument("--web", metavar="ADDRESS",
                        help="a public web page to answer from. NOVA opens it after you approve")
+    files.add_argument("--remember", action="store_true",
+                       help="save your exact words in NOVA's memory, after you approve")
+    files.add_argument("--recall", action="store_true",
+                       help="answer from what NOVA remembers")
+    files.add_argument("--memories", action="store_true", help="list what NOVA remembers")
+    files.add_argument("--forget", type=int, metavar="NUMBER",
+                       help="delete one memory for good, after you approve")
     parser.add_argument("--folder", action="append",
                         help="where --read, --edit, --undo and --test may look, or the Git project "
                              "for --operate (default: the current folder). Repeat it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",
-                        help="where nova_tasks.db, nova_router.db and backups are kept")
+                        help="where nova_tasks.db, nova_router.db, nova_memory.db and "
+                             "backups are kept")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # an old console can't show every character

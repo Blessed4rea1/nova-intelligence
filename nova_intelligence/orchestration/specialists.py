@@ -182,6 +182,20 @@ class ResearcherAgent(ReaderAgent):
     INSTRUCTIONS = ReaderAgent.INSTRUCTIONS.replace("document", "web page")
 
 
+class MemoryKeeperAgent(ReaderAgent):
+    """The same for the user's saved notes. It can't save, change or delete one."""
+
+    NAME = "memory-keeper"
+    REQUIRED_PERMISSIONS = frozenset({"agent:memory-keeper"})
+    LOCAL_ONLY = True
+    # Explaining that "I" means the user made the model quote the wrong note.
+    INSTRUCTIONS = (
+        ReaderAgent.INSTRUCTIONS.replace("a document", "a list of notes")
+        .replace("the document", "the notes")
+        + "\n- Later notes come last. If two notes disagree, use the later one."
+    )
+
+
 class EditorAgent(SpecialistAgent):
     """Rewrites a small file with one change. Code compares the two versions and a
     person approves the difference, because the model also changes things it was
@@ -332,4 +346,4 @@ class PlannerAgent(SpecialistAgent):
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
                PlannerAgent, ReaderAgent, EditorAgent, TesterAgent, OperatorAgent,
-               ResearcherAgent)
+               ResearcherAgent, MemoryKeeperAgent)

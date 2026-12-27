@@ -1,6 +1,7 @@
 __pycache__/
 *.db
 *.db.lock
+*.db-journal
 *.pyc
 .sandbox/
 *.audit-head
