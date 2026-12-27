@@ -1,4 +1,5 @@
 """python -m nova_intelligence "your request" [--file FILE | --read FILE | --edit FILE]
+python -m nova_intelligence --test FILE
 python -m nova_intelligence --undo
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
@@ -9,6 +10,9 @@ answers from it. Unlike --file, the file can be longer than the model can take.
 
 With --edit, the model rewrites a small file, and NOVA shows every changed line and
 saves it only if you approve. --undo puts the file back the same way.
+
+With --test, the model writes tests for a Python file, and NOVA runs them in a sandbox
+if you approve.
 """
 
 import argparse
@@ -21,10 +25,12 @@ import uuid
 
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, ReadFile,
-                                             Task, TaskLog, ToolRefused, ToolRegistry,
+                                             RunTests, Task, TaskLog, ToolRefused, ToolRegistry,
                                              UndoChange, ask_at_terminal)
-from nova_intelligence.orchestration.specialists import MAX_INPUT_BYTES, EditorAgent
-from nova_intelligence.orchestration.workflows import EditDocument, ReadDocument, UndoEdit
+from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
+                                                         TesterAgent)
+from nova_intelligence.orchestration.workflows import (EditDocument, ReadDocument, TestCode,
+                                                       UndoEdit)
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
@@ -37,12 +43,12 @@ AGENTS = {
     "writer": "writes or edits text",
     "llm": "answers general questions",
 }
-# Whoever is at the keyboard may use these agents, --read, --edit and --undo, and nothing else: no
-# cloud model, no Planner and no ALIA.
+# Whoever is at the keyboard may use these agents, --read, --edit, --undo and --test, and
+# nothing else: no cloud model, no Planner and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
-             "tool:undo_change"]}
+             "tool:undo_change", "agent:tester", "tool:run_tests"]}
 NEWEST = "newest"
 CONFIRM_TRIES = 3
 RETRY_AFTER_SECONDS = 2.0
@@ -56,9 +62,11 @@ HINTS = {
     "PROVIDER_REQUEST_FAILED": "Check that the model is installed: ollama list",
     "PROVIDER_TIMEOUT": "It was not tried again. Try a shorter request.",
     "TASK_TIMEOUT": "It was not tried again. Try a shorter request.",
-    "INPUT_TOO_LONG": "analyst takes at most 1,500 bytes, editor {:,}, the others {:,}. "
+    "INPUT_TOO_LONG": "analyst takes at most 1,500 bytes, editor {:,}, tester {:,}, "
+                      "the others {:,}. "
                       "That counts the request and the file.".format(
-                          EditorAgent.MAX_INPUT_BYTES, MAX_INPUT_BYTES),
+                          EditorAgent.MAX_INPUT_BYTES, TesterAgent.MAX_INPUT_BYTES,
+                          MAX_INPUT_BYTES),
 }
 
 
@@ -169,14 +177,17 @@ def present(result):
     return 0
 
 
-def run_with_tools(args, ask, provider, tools, workflow, task_input):
-    """Run a workflow whose tools may open files in the chosen folders."""
+def run_with_tools(args, ask, provider, tools, workflow, task_input, others=()):
+    """Run a workflow whose tools may open files in the chosen folders. others are
+    tools that open none."""
     registry = ToolRegistry()
     try:
         for tool, extra in tools:
             registry.register(tool(args.folder or ["."], *extra))
     except ValueError as exc:
         raise Problem("{}. Use --folder to choose where NOVA may look".format(exc)) from exc
+    for tool in others:
+        registry.register(tool)
     registry.seal()
     authority = ContextAuthority(POLICY)
     with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
@@ -221,6 +232,32 @@ def undo(args, ask, provider):
     return 0
 
 
+def test_code(args, ask, provider):
+    request = args.request if args.request is not None else "Test that this code works."
+    check_input(request, None)
+    if not args.test.lower().endswith(".py"):
+        raise Problem("--test needs a Python file")
+    print("You will be asked twice: to read the file, then to run the tests.", flush=True)
+    result = run_with_tools(args, ask, provider, [(ReadFile, ())], TestCode,
+                            {"request": request, "path": os.path.abspath(args.test)},
+                            [RunTests(os.path.join(args.data, ".nova-sandbox"))])
+    if not result.success:
+        return present(result)
+    found = result.output
+    if found["status"] == "not_run":
+        print("NO RESULT. {}".format(printable(found["problem"])))
+        return 1
+    print("{} of {} tests passed.".format(found["passed"], found["ran"]))
+    for failure in found["failures"]:
+        print("  - {}: {}\n      {}".format(*(printable(failure[k]) for k in (
+            "test", "message", "line"))))
+    if found["status"] == "passed":
+        print("UNPROVEN. The model chose these tests, so the code may still be wrong.")
+        return 0
+    print("CHECK IT YOURSELF. Either the code is wrong or the test expects the wrong thing.")
+    return 1
+
+
 def read_document(args, ask, provider):
     request = args.request if args.request is not None else ask("What do you want to know? ")
     check_input(request, None)
@@ -244,6 +281,8 @@ def handle(args, ask, provider):
         return edit_document(args, ask, provider)
     if args.undo is not None:
         return undo(args, ask, provider)
+    if args.test is not None:
+        return test_code(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -281,8 +320,10 @@ def main(argv=None, ask=input, provider=None):
                        help="a small file to change. You see every changed line first")
     files.add_argument("--undo", nargs="?", const=NEWEST, metavar="CHANGE",
                        help="put a file back as it was before a change (default: the newest)")
+    files.add_argument("--test", metavar="FILE",
+                       help="a small Python file to write tests for and run in a sandbox")
     parser.add_argument("--folder", action="append",
-                        help="where --read, --edit and --undo may look (default: the current "
+                        help="where --read, --edit, --undo and --test may look (default: the current "
                              "folder). Repeat it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",

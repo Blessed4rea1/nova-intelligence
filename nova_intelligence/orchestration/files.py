@@ -25,7 +25,7 @@ SECRET_NAMES = re.compile(r"secret|passw|credential|token|api[-_ ]?key|private[-
 LINK = 0x20000000  # Windows sets this on links and junctions, not on OneDrive files
 
 
-def _is_link(info):
+def is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & LINK)
 
 
@@ -88,7 +88,7 @@ class FileTool(Tool):
             for part in path[len(folder.rstrip(os.sep)) + 1:].split(os.sep):
                 step = os.path.join(step, part)
                 info = os.lstat(step)
-                if _is_link(info):
+                if is_link(info):
                     raise ToolRefused("The path goes through a link, which could lead "
                                       "somewhere else")
             real = os.path.realpath(path)  # also turns NOVA_C~1.TXT into its full name

@@ -56,6 +56,11 @@ GOOD.update({
     "plan-person": "1. writer: write it\nNOT POSSIBLE: emailing the customers",
     "plan-all-person": "1. writer: reword it\nNOT POSSIBLE: printing the poster",
 })
+TESTS = ("import unittest\n\nclass T(unittest.TestCase):\n    def test_it(self):\n"
+         "        self.assertTrue({}(1))\n")
+for _id, _name in (("test-clamp", "clamp"), ("test-words", "count_words"),
+                   ("test-account", "Account")):
+    GOOD[_id] = block(TESTS.format(_name))
 BAD = {
     "coder-default": [block(BY_ID["coder-default"].material), "Sorry, I can't.", "```python\n```"],
     "coder-loop": [block("def show(items):\n    for i in range(len(items) + 1):\n"
@@ -109,6 +114,12 @@ BAD.update({
                     "NOT POSSIBLE: emailing"],
     "plan-all-person": ["1. writer: reword it\nNOT POSSIBLE: anything else"],
 })
+
+
+for _id in ("test-clamp", "test-words", "test-account"):
+    BAD[_id] = [block(BY_ID[_id].material), block(BY_ID[_id].material + TESTS.format("clamp")),
+                block(TESTS.format("other")), GOOD[_id] * 2, "No tests needed.",
+                GOOD[_id].replace("self.assertTrue", ""), GOOD[_id].replace("test_it", "it")]
 
 
 def verdict(word, line="none"):

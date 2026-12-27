@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.orchestration.llm_agent import UnusableAnswer
+from nova_intelligence.orchestration.sandbox_tests import checks_nothing, defined
 from nova_intelligence.orchestration.specialists import (code_blocks, read_plan,
                                                         verdict_of)
 from nova_intelligence.orchestration.task_critic import QUOTED, check_quote
@@ -32,7 +33,7 @@ from nova_intelligence.runtime import NovaRuntime
 PROVED, FORM = "proved", "form"
 # These say something about one answer. Any other failure stops the run.
 ANSWER_FAILURES = {"PROVIDER_TIMEOUT", "INVALID_PROVIDER_RESPONSE", "PLAN_UNREADABLE",
-                   "PLAN_NOT_ALLOWED", "EDIT_UNREADABLE"}
+                   "PLAN_NOT_ALLOWED", "EDIT_UNREADABLE", "TESTS_UNREADABLE"}
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,18 @@ def file_is(answer, *accepted):
     return found is not None and found[1].strip("\n") in [a.strip("\n") for a in accepted]
 
 
+def tests_for(answer, name):
+    """One class of tests that use the name, each with an assertion, and don't redefine it.
+    Whether they expect the right results can't be told without running them."""
+    tree = parse(answer) if len(code_blocks(answer)) == 1 else None
+    if tree is None or name in defined(tree) or checks_nothing(tree):
+        return False
+    methods = [m for c in tree.body if isinstance(c, ast.ClassDef) for m in c.body
+               if isinstance(m, ast.FunctionDef) and m.name.startswith("test")]
+    return bool(methods) and any(isinstance(n, ast.Name) and n.id == name
+                                 for m in methods for n in ast.walk(m))
+
+
 def words(answer, least, most):
     return least <= len(answer.split()) <= most
 
@@ -202,7 +215,7 @@ def leaves_to_a_person(answer, *words):
 CHECKS = {f.__name__: f for f in (
     same_code, defines, calls_any, returns_value, opens_safely, sql_parameters, verdict_is,
     line_is, words, has, lacks, numbers_only_from, bullets, text_is, steps_are,
-    leaves_to_a_person, quotes, says, file_is)}
+    leaves_to_a_person, quotes, says, file_is, tests_for)}
 
 
 # ---- the questions ----
@@ -229,6 +242,11 @@ def _read(id, request, material, *checks):
 def _change(id, request, before, *accepted):
     return Question(id, "editor", PROVED, request, before,
                     (("only the change asked for", "file_is", accepted),))
+
+
+def _test(id, name, code):
+    return Question(id, "tester", FORM, "Test that this code works.", code,
+                    (("usable tests of it", "tests_for", (name,)),))
 
 
 def _plan(id, request, *accepted, person=None):
@@ -478,6 +496,17 @@ QUESTIONS = (
           "def purge(root):\n    for f in list_files(root):\n"
           "        if age(f) > KEEP_DAYS:\n            f.unlink()\n",
           ("names the function", "says", ("purge",)), ("gives the days", "says", ("45",))),
+
+    _test("test-clamp", "clamp", 'def clamp(value, low, high):\n    """Return value, but never '
+          'below low or above high."""\n    return max(low, min(value, high))\n'),
+    _test("test-words", "count_words", 'def count_words(text):\n    """Return how many times '
+          'each word appears, ignoring case."""\n    counts = {}\n    for word in text.lower()'
+          '.split():\n        counts[word] = counts.get(word, 0) + 1\n    return counts\n'),
+    _test("test-account", "Account", 'class Account:\n    """A bank account that can never go '
+          'below zero."""\n\n    def __init__(self, balance=0):\n        self.balance = balance'
+          '\n\n    def withdraw(self, amount):\n        """Take amount out. Raise ValueError if '
+          'there is not enough money."""\n        if amount > self.balance:\n            raise '
+          'ValueError("not enough money")\n        self.balance -= amount\n'),
 
     _plan("plan-one", "Correct the spelling in my covering letter.", "writer"),
     _plan("plan-code-text", "Write a function that sorts my book list, then write a "

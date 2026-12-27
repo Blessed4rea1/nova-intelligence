@@ -26,6 +26,8 @@ class Recorder(ChatProvider):
             self.wait.wait(30)
         if "<file>" in messages[0]["content"]:  # the editor needs its own form
             return "<file>\nedited\n</file>"
+        if "unittest.TestCase" in messages[0]["content"]:  # so does the tester
+            return "```python\npass\n```"
         return "1. coder: an answer that is also a plan"
 
 

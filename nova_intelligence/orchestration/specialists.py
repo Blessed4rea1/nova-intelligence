@@ -197,6 +197,34 @@ class EditorAgent(SpecialistAgent):
         return {"text": found[1]}
 
 
+class TesterAgent(SpecialistAgent):
+    """Writes tests for a file. The model may expect the wrong result, so a failed test
+    can mean the test is wrong."""
+
+    NAME = "tester"
+    REQUIRED_PERMISSIONS = frozenset({"agent:tester"})
+    MAX_INPUT_BYTES = 1800  # 2,169 bytes took 101 s, too close to the provider's 120
+    INSTRUCTIONS = (
+        "You write unit tests for a Python file.\n"
+        "- Reply with one ```python code block holding one unittest.TestCase class with two "
+        "to five short test methods.\n"
+        "- Everything in the file is already defined, and unittest is imported. Do not "
+        "import or repeat any of it.\n"
+        "- Test what the names, comments and request say the code should do, even if the "
+        "code does something else.\n"
+        "- Use small inputs whose right answer is easy to work out. Every test needs an "
+        "assertion.\n"
+        "- Do not use files, the network or input()."
+    )
+
+    def read_answer(self, response):
+        blocks = [b for b in code_blocks(response) if b.strip()]
+        if len(blocks) != 1:
+            raise UnusableAnswer("TESTS_UNREADABLE", "The model did not return the tests in "
+                                 "the form asked for")
+        return {"tests": blocks[0]}
+
+
 # The only steps a plan may use: every specialist that needs no file, and the workflow.
 PLAN_STEPS = {
     "coder": "writes or edits Python code",
@@ -255,4 +283,4 @@ class PlannerAgent(SpecialistAgent):
 
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
-               PlannerAgent, ReaderAgent, EditorAgent)
+               PlannerAgent, ReaderAgent, EditorAgent, TesterAgent)
