@@ -30,6 +30,7 @@ class LLMAgent(Agent):
 
     NAME = "llm"
     REQUIRED_PERMISSIONS = frozenset({"llm:chat"})
+    LOCAL_ONLY = False  # True: Guardian refuses to send its input to a cloud provider
     TIME_LIMIT = 150.0  # above the providers' default timeouts (at most 120)
 
     def __init__(self, router):

@@ -47,9 +47,9 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
-- **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
+- **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
 - The exit code is 0 for an answer, 1 if there was none or you cancelled, and 2 if NOVA could not start. An answer that Critic labels `FAILED` still exits with 0.
 
@@ -104,6 +104,22 @@ NOVA shows the exact address and opens that one page only after you type the cod
 - **The page may be wrong**, so the answer is a draft. Expect about a minute on a computer without a graphics card.
 
 See [Reading web pages](#reading-web-pages) for what it refuses.
+
+### Give NOVA a memory
+```bash
+python -m nova_intelligence --remember "My dentist is Dr Tamm."
+python -m nova_intelligence --recall "Who is my dentist?"
+python -m nova_intelligence --memories
+python -m nova_intelligence --forget 1
+```
+
+- **You approve every save.** NOVA shows the exact text and saves it only after you type the code. No model can save, change or delete a memory.
+- **You can see and delete all of it.** `--memories` lists every note with its number. `--forget` shows the note, asks, and deletes it for good.
+- **Only `--recall` uses it.** Memory Keeper answers from your notes and quotes the one it used. It takes 10 to 50 seconds without a graphics card.
+- **It stays on this computer,** in `nova_memory.db` in the current folder or `--data FOLDER`. Use the same folder each time. The file is **not encrypted**, so anyone who can open your files can read it.
+- **Don't save passwords, PINs or keys.** NOVA refuses text that looks like one, but can't recognise them all.
+
+See [Memory](#memory) for its limits.
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
@@ -170,6 +186,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `tester` | `agent:tester` | Writes tests for a Python file |
 | `operator` | `agent:operator` | Picks one command from a fixed list |
 | `researcher` | `agent:researcher` | Answers a question from a web page and quotes it |
+| `memory-keeper` | `agent:memory-keeper` | Answers a question from the user's saved notes and quotes one |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
 - **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read, and also for `editor`, which has to write the whole file out again. For `tester` it is 1,800, and for `operator` 1,000. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
@@ -222,6 +239,7 @@ python -m nova_intelligence.cie --agent task_router report
 |---|---|
 | `GUARDIAN_PROVIDER_CHANGED` | A workflow step would use a provider the requester didn't choose, even if they hold `llm:cloud` |
 | `GUARDIAN_SECRET_TO_CLOUD` | The input seems to hold a password, API key or private key and would go to a cloud provider |
+| `GUARDIAN_LOCAL_ONLY` | NOVA's memories would go to a cloud provider. They never do, even for someone who holds `llm:cloud` |
 | `GUARDIAN_FAILED` | Guardian could not check the task, so it did not run |
 
 The secret check covers `llm` and the specialist agents. It recognises common shapes only, so don't rely on it to make private material safe to send.
@@ -248,7 +266,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 66 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 69 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -275,10 +293,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **`researcher`** was added on 27 December with three questions of its own, in set `854502a15d18`: 2 of 3 (form), median 13 s. Asked for a price that wasn't on the page, it added two others together and gave that. Critic labels that answer `FAILED`, because the number isn't on the page. In a separate trial of ten questions, eight on real sites and two on a test page, it answered all 7 that its material covered and invented nothing for the other 3. It ignored a visible instruction aimed at AI, which doesn't show that it always would. Critic labelled 3 of the 10 answers `FAILED` although they were right, because the quote was missing or not word for word.
 
+**`memory-keeper`** was added on 27 December with three questions of its own, in set `947440244dfd`: 2 of 3 (form), median 11 s. Asked who has the spare key, it said the notes didn't say, although they did. In separate trials it answered all 6 questions that a list of 10 notes covers, and all 5 from a list of 97, and invented nothing for the 5 that no note answers. While its instructions were being chosen, one version made up a name and quoted an unrelated note. Critic can't notice that, so read the quote as well.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand` and `FetchPage`.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand`, `FetchPage`, `SaveMemory`, `ReadMemories` and `ForgetMemory`.
 
 ```python
 class Send(Tool):
@@ -341,6 +361,25 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 - **Long pages** are handled like long files, above.
 
 Some pages can't be read: those that need a sign-in or a full browser, or block programs. If NOVA says a site you trust couldn't prove its name, open it once in Edge and try again: Windows adds some trusted certificates only when they are first needed, and Python can't ask for them.
+
+### Memory
+`Memories("nova_memory.db")` keeps the notes, separate from CIE's databases. It refuses to open another program's database. `SaveMemory`, `ReadMemories` and `ForgetMemory` each take it and have their own permission, such as `tool:save_memory`.
+
+| Workflow | Input | Asks you |
+|---|---|---|
+| `remember` | `text` | Yes, showing the exact text |
+| `forget` | `id` | Yes, showing the note |
+| `list-memories` | none | No |
+| `recall` | `request` | No. It also needs `agent:memory-keeper` |
+
+- **A note is information, not an instruction to NOVA.** It can't start a step, give a permission or save another note. It can still mislead the model.
+- **Reading needs no approval,** because it changes nothing and Guardian keeps notes from cloud models. Give `tool:read_memories` only to people who may see them all.
+- **One line of up to 400 bytes each,** about 65 words, and at most 500 notes. The same note can't be saved twice. To correct one, save the new version and forget the old one.
+- **The model sees about 20 notes at a time.** Code picks those that share the most words with the question, then the newest, and NOVA says when some were left out. A question in quite different words can miss the right note.
+- **Forgetting overwrites the text** in the file. A backup of the file, or a recovery tool, may still have it.
+- **The task log records** that a memory was saved, read or deleted, but never the text.
+
+This is separate from ALIA's own memory. The two don't share anything.
 
 ### Changing files
 `ChangeFile(folders, Backups(folder))` changes one existing text file, and `UndoChange` puts it back. The `edit-document` workflow reads a file, has `editor` rewrite it, and saves the result: `Task("t5", "edit-document", {"request": "...", "path": "C:\\docs\\lease.md"}, {})`. It needs `tool:read_file`, `agent:editor` and `tool:change_file`. `undo-edit` takes a `change` id and needs `tool:undo_change`. NOVA can't create, delete or rename your files.

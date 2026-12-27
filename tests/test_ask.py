@@ -128,7 +128,9 @@ class AskTests(unittest.TestCase):
                           "tool:change_file", "agent:editor", "tool:undo_change",
                           "agent:tester", "tool:run_tests",  # for --test
                           "agent:operator", "tool:run_command",  # for --operate
-                          "agent:researcher", "tool:fetch_page"})  # for --web
+                          "agent:researcher", "tool:fetch_page",  # for --web
+                          "tool:save_memory", "tool:read_memories", "tool:forget_memory",
+                          "agent:memory-keeper"})  # for --remember, --recall and --forget
 
     # --- what is sent and kept ------------------------------------------------
 

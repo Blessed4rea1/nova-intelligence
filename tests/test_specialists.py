@@ -78,7 +78,8 @@ class TestPermissions(SpecialistBase):
         for agent in NAMES:
             with self.subTest(agent):
                 result = self.ask(agent, request="x", provider="nvidia")
-                self.assertEqual(result.error_code, "PROVIDER_PERMISSION_DENIED")
+                self.assertEqual(result.error_code, "GUARDIAN_LOCAL_ONLY" if agent ==
+                                 "memory-keeper" else "PROVIDER_PERMISSION_DENIED")
                 self.assertEqual(self.cloud.sent, [])
         self.assertTrue(self.ask("coder", "cloud", request="x", provider="nvidia").success)
         self.assertEqual((len(self.cloud.sent), len(self.local.sent)), (1, 0))

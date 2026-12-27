@@ -59,6 +59,10 @@ class TaskGuardian:
             needs = agent.router.required_permissions_for(provider)
         except (ProviderConfigurationError, TypeError):
             return None  # nothing can be sent, and the agent gives the exact error
+        if CLOUD_PERMISSION in needs and agent.LOCAL_ONLY:
+            return ("GUARDIAN_LOCAL_ONLY",
+                    "NOVA's memories stay on this computer, so they were not sent to a "
+                    "cloud provider")
         if CLOUD_PERMISSION in needs and any(map(SECRETS.search, _texts(task.input))):
             return ("GUARDIAN_SECRET_TO_CLOUD",
                     "The input seems to hold a password or key, so it was not sent to a "

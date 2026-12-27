@@ -27,7 +27,7 @@ ONE_BLOCK = "holds exactly one code block"
 VALID = "is valid Python {}.{}".format(*sys.version_info)
 DEFINED = "every name it uses is defined"
 CHANGED = "changes the code it was given"
-QUOTED = "it quotes words that are in the document or page"
+QUOTED = "it quotes words that are in the text it was given"
 SOURCED = "every number is in the data or was calculated by code"
 
 
@@ -124,9 +124,9 @@ class TaskCritic:
                 checks = check_code(task.input, output["response"])
             elif task.agent == "analyst":
                 checks = check_numbers(task.input, output["response"])
-            elif task.agent in ("reader", "researcher"):
+            elif task.agent in ("reader", "researcher", "memory-keeper"):
                 checks = check_quote(task.input, output["response"])
-            elif task.agent in ("read-document", "read-page"):
+            elif task.agent in ("read-document", "read-page", "recall"):
                 checks = check_quote({**task.input, "material": output["material"]},
                                      output["response"])
         except Exception:
