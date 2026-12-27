@@ -123,7 +123,8 @@ class AskTests(unittest.TestCase):
     def test_the_policy_allows_no_cloud_planner_or_memory(self):
         self.assertEqual(set(nova.POLICY[nova.USER]),
                          {"llm:chat", "agent:coder", "agent:debugger", "agent:analyst",
-                          "agent:reviewer", "agent:writer"})
+                          "agent:reviewer", "agent:writer",
+                          "tool:read_file", "agent:reader"})  # for --read
 
     # --- what is sent and kept ------------------------------------------------
 

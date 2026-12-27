@@ -3,10 +3,11 @@
 A workflow is a plain generator. It yields ``(agent, input)`` and is sent that
 step's output, so it never holds an agent, a context or the orchestrator. The
 orchestrator runs each step as an ordinary task with the requester's own context,
-and accepts only the agents listed in ``AGENTS``, in that order. A workflow may
+and accepts only the agents and tools (``tool:<name>``) listed in ``AGENTS``, in that order. A workflow may
 end early. If a step fails, the orchestrator ends the workflow.
 """
 
+from .passages import select
 from .specialists import code_blocks, verdict_of
 from .task_critic import FAILED, UNPROVEN, check_code, status_of
 
@@ -78,4 +79,31 @@ class ReviewedCode(Workflow):
                 "suggestion": suggestion, "replaced": replaced}
 
 
-WORKFLOWS = (ReviewedCode,)
+class ReadDocument(Workflow):
+    """Reads one file, once a person has approved it, and answers a question about it.
+
+    Code picks the parts of a long file that suit the question. What the file says
+    can't start a step, choose a file or change the request. It always uses the
+    default model, so a file is never sent to a provider named in the task.
+    """
+
+    NAME = "read-document"
+    AGENTS = ("tool:read_file", "reader")
+    # Leaves the model time to answer: it reads slowly without a graphics card.
+    MAX_BYTES = 3000
+    MAX_REQUEST_BYTES = 1000
+
+    def steps(self, task_input):
+        if set(task_input) != {"request", "path"}:
+            raise ValueError("needs exactly a request and a path")
+        request = task_input["request"]
+        size = len(request.encode("utf-8"))
+        if not request.strip() or size > self.MAX_REQUEST_BYTES:
+            raise ValueError("the request is empty or too long")
+        text = (yield "tool:read_file", {"path": task_input["path"]})["text"]
+        material, complete = select(text, request, self.MAX_BYTES - size)
+        answer = (yield "reader", {"request": request, "material": material})["response"]
+        return {"response": answer, "material": material, "complete": complete}
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument)

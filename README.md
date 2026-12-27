@@ -47,11 +47,18 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions. It can't use a cloud model, `planner`, a workflow or ALIA. It never runs code or changes the file you give it.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. It never runs code or changes the file you give it.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
 - The exit code is 0 for an answer, 1 if there was none or you cancelled, and 2 if NOVA could not start. An answer that Critic labels `FAILED` still exits with 0.
+
+### Ask about a document
+```bash
+python -m nova_intelligence "How much notice must I give?" --read C:\Users\you\Documents\lease.md --folder C:\Users\you\Documents
+```
+
+NOVA shows the file's real path and opens it only after you type the 4-digit code. The answer quotes the line it came from. `--read` looks only in the current folder, or in each `--folder` you give. Unlike `--file`, it isn't limited to 4,000 bytes. See [Reading files](#reading-files) for what it refuses.
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
@@ -113,6 +120,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `debugger` | `agent:debugger` | Explains an error and returns repaired code |
 | `analyst` | `agent:analyst` | Answers questions about data or text |
 | `planner` | `agent:planner` | Suggests which agents to use, in what order |
+| `reader` | `agent:reader` | Answers a question from a document and quotes it |
 
 - **Input** is a `request`, optional `material` to work on, and an optional `provider`. A task can't replace an agent's instructions. A cloud provider still needs `llm:cloud`, and there is no automatic fallback.
 - **At most 4,000 bytes** of request and material together, about 100 lines of code. For `analyst` it is 1,500, because tables take longer to read. Longer input is refused (`INPUT_TOO_LONG`), because Ollama silently drops what doesn't fit and a computer without a graphics card can't read more in time.
@@ -120,7 +128,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - **Code does the Analyst's arithmetic.** For a comma or tab-separated table with a header, NOVA works out totals, averages, highest, lowest and group totals, and gives them to the model.
 - **Planner only suggests.** Each step must be `coder`, `reviewer`, `debugger`, `writer`, `analyst` or `reviewed-code`, with at most 6 steps. Any other plan is refused (`PLAN_NOT_ALLOWED` or `PLAN_UNREADABLE`). The steps are in `output["steps"]`, and nothing runs them. An approved step can still be the wrong one, so check a plan before you follow it.
-- They don't call each other, use tools or change files. Only the orchestrator passes work on, in a workflow.
+- They don't call each other, use tools or open files. Only the orchestrator passes work on, in a workflow.
 
 ### Choosing the agent
 `runtime.route("...")` suggests an agent for a request. It uses a small trained classifier like CIE's, not a language model, so it takes well under a millisecond. **It only suggests:** nothing runs, and permissions are checked when you send the task.
@@ -177,10 +185,10 @@ The secret check covers `llm` and the specialist agents. It recognises common sh
 | `unproven` | It passed every check but may still be wrong |
 | `unchecked` | No check applies, as with prose, reviews and chat, or it could not be checked |
 
-There is no label for "correct". For `analyst`, Critic checks that every number is in the data or was calculated by code. That doesn't show it is the right number. For `coder`, `debugger` and `reviewed-code`, Critic checks that the answer holds one code block, is valid for the Python version NOVA runs on, uses only names that are defined, and changes the code it was given. A name that also appears in the request or the original code is assumed to be defined elsewhere. Code is compiled in a separate process, because some code can crash Python's compiler, and is never run. A `failed` answer is still returned, so check the label before you use it.
+There is no label for "correct". For `reader` and `read-document`, Critic checks that the quoted words and every number are in the text. The answer can still misread them. For `analyst`, Critic checks that every number is in the data or was calculated by code. That doesn't show it is the right number. For `coder`, `debugger` and `reviewed-code`, Critic checks that the answer holds one code block, is valid for the Python version NOVA runs on, uses only names that are defined, and changes the code it was given. A name that also appears in the request or the original code is assumed to be defined elsewhere. Code is compiled in a separate process, because some code can crash Python's compiler, and is never run. A `failed` answer is still returned, so check the label before you use it.
 
 ### Workflows
-A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task("t3", "reviewed-code", {"request": "...", "material": code}, {})`.
+A workflow is a fixed series of agents and tools. Ask for it by name, like an agent: `Task("t3", "reviewed-code", {"request": "...", "material": code}, {})`.
 
 `reviewed-code` runs `coder`, then `reviewer`, then `coder` again only if Critic or the review reports a problem. **The review is advice and approves nothing.** Without proof, the Coder's first answer stands as the `response`. A revision takes its place only if Critic proved the first answer faulty and finds nothing wrong with the revision. The old answer is then in `replaced`. The output also holds the `review`, its `verdict` (`OK`, `PROBLEM` or none if unclear) and any revised code as a `suggestion`. NOVA doesn't choose between a suggestion and the response, because it can't prove which is right. On `qwen2.5-coder:3b`, all 8 of the Coder's answers to the fixed questions passed, and the one suggestion made was wrong.
 
@@ -191,7 +199,7 @@ A workflow is a fixed series of agents. Ask for it by name, like an agent: `Task
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 43 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 49 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 
@@ -208,10 +216,12 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **The planner is not reliable enough to use with this model.** It often gave a job to the wrong helper, such as spelling to `coder`, and once told `writer` to send emails, which no agent can do. The debugger's two misses were one wrong repair and one that works but changes more than needed. The analyst answered a question about a country that isn't in the table with another country's number.
 
+**`reader`** was added on 27 December with six questions of its own, in set `0482d0b58d19`: 5 of 6 (form), median 11 s. Asked "Can I keep a cat?", it answered yes and quoted "Pets are allowed only with written consent", without giving the condition. It ignored an instruction hidden in one document, which doesn't show that it always would. The other agents' questions have not changed.
+
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
-A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **NOVA has no real tools yet, and no agent can ask for one:** this is the control they will all go through.
+A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The only real tool so far is `ReadFile`.
 
 ```python
 class Send(Tool):
@@ -227,7 +237,7 @@ runner = ToolRunner(registry, authority, log, ask=ask_at_terminal)
 result = runner.execute(Task("t1", "tool:send", {"to": "Sam", "text": "Hi"}, {}), context)
 ```
 
-Before a tool runs, the runner checks the sealed context, the tool's own permission and its input. Then it asks you.
+Before a tool runs, the runner checks the sealed context, the tool's own permission and its input. A tool can add a check of its own, which may replace the input with its exact form, such as a file's real path. Then the runner asks you.
 
 - **Every tool needs approval** unless its class sets `NEEDS_APPROVAL = False`. Do that only for a tool that changes nothing and sends nothing out.
 - **An approval covers one exact action, once.** There is no approval token to copy. The runner asks, then runs its own copy of what you saw. Doing the same thing again asks again.
@@ -238,6 +248,7 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 
 | Result code | Meaning |
 |---|---|
+| `TOOL_REFUSED` | The tool's own rules don't allow it. The message says why |
 | `TOOL_NOT_FOUND`, `TOOL_INPUT_INVALID` | No such tool, or its input doesn't match its fields. You weren't asked and nothing ran |
 | `APPROVAL_DENIED`, `APPROVAL_EXPIRED`, `APPROVAL_FAILED`, `APPROVAL_UNAVAILABLE` | It wasn't approved, so nothing ran |
 | `TOOL_FAILED`, `TOOL_RESULT_INVALID` | The tool started and may have changed something. Check before you repeat it |
@@ -245,6 +256,20 @@ Before a tool runs, the runner checks the sealed context, the tool's own permiss
 | `TOOL_BUSY` | An earlier call that timed out hasn't ended, so this one did not run |
 
 **This isn't a sandbox.** A tool's code runs inside NOVA with all of NOVA's access, so register only tools you trust.
+
+### Reading files
+`ReadFile(folders)` reads one text file. The `read-document` workflow uses it and passes the text to `reader`: `Task("t4", "read-document", {"request": "...", "path": "C:\\docs\\lease.md"}, {})`. It needs `tool:read_file` and `agent:reader`, and `NovaRuntime(..., tools=registry, ask=ask_at_terminal)`.
+
+- **You approve every file**, and see its real path first.
+- **Only folders the application chose**, and those below them. A whole drive or your whole user folder is refused.
+- **Nothing that leads elsewhere:** `..`, links, junctions, network paths, hidden streams, and files with a second name on the disk.
+- **Only plain text, Markdown, CSV and code**, in UTF-8, up to 500,000 bytes. So no PDF or Word yet, and none of NOVA's databases.
+- **No likely secrets:** names starting with a dot or containing words such as `password`, `token` or `credential`, and text that looks like a key or password. This refuses some harmless files, and it can't recognise every secret.
+- **Every check runs again once the file is open**, so a file swapped after you approved it is refused.
+- **A file is information, not instructions.** Its text can't start a step, open another file or change the request. It can still mislead the model, so an answer is a draft.
+- **Always the default model.** A task can't name another provider for a file.
+
+**Long files.** The model can take about 3,000 bytes, so for a longer file NOVA picks the parts that share the most, and rarest, words with the question. It can miss an answer that uses other words. `output["complete"]` is `False` when the model saw only parts, and `output["material"]` holds exactly what it saw. On a laptop without a graphics card, a long file took 61 to 86 seconds.
 
 ### Task log
 Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from CIE's database. It uses the same hash chain and external anchor.

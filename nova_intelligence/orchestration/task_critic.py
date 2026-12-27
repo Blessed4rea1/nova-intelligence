@@ -27,6 +27,7 @@ ONE_BLOCK = "holds exactly one code block"
 VALID = "is valid Python {}.{}".format(*sys.version_info)
 DEFINED = "every name it uses is defined"
 CHANGED = "changes the code it was given"
+QUOTED = "it quotes words that are in the document"
 SOURCED = "every number is in the data or was calculated by code"
 
 
@@ -83,10 +84,27 @@ def check_code(task_input, answer):
 
 def check_numbers(task_input, answer):
     """Say whether an answer about data uses any number that has no source."""
-    material = task_input.get("material") or ""
+    # Code may write 500000 as 500_000.
+    answer, material = (re.sub(r"(?<=\d)_(?=\d)", "", text)
+                        for text in (answer, task_input.get("material") or ""))
     unknown = unknown_numbers(answer, task_input["request"], material,
                               "\n".join(facts(material)))
     return [{"check": SOURCED, "passed": not unknown, "detail": ", ".join(unknown) or None}]
+
+
+def check_quote(task_input, answer):
+    """Say whether a document reader's answer is backed by the document's own words."""
+    checks = check_numbers(task_input, answer)
+    if re.fullmatch(r"\s*\[missing:[^\]]*\]\s*", answer):
+        return checks
+
+    def plain(text):
+        return " ".join(re.sub(r"[\"'\u2018\u2019\u201c\u201d*`]", "", text).split()).lower()
+
+    quotes = [plain(q).rstrip(".") for q in re.findall(r"^\W*QUOTE\W*:(.*)", answer, re.M)]
+    found = len(quotes) == 1 and len(quotes[0]) >= 3 and quotes[0] in plain(
+        task_input["material"])
+    return checks + [{"check": QUOTED, "passed": found, "detail": None}]
 
 
 def status_of(checks):
@@ -106,6 +124,11 @@ class TaskCritic:
                 checks = check_code(task.input, output["response"])
             elif task.agent == "analyst":
                 checks = check_numbers(task.input, output["response"])
+            elif task.agent == "reader":
+                checks = check_quote(task.input, output["response"])
+            elif task.agent == "read-document":
+                checks = check_quote({**task.input, "material": output["material"]},
+                                     output["response"])
         except Exception:
             pass  # not checked, and labelled so
         return {"status": status_of(checks), "checks": checks or []}
