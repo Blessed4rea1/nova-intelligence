@@ -10,8 +10,10 @@ from .files import ReadFile
 from .llm_agent import LLMAgent
 from .memory import ForgetMemory, Memories, ReadMemories, SaveMemory
 from .orchestrator import Orchestrator
+from .programs import (AcceptProgram, CallProgram, InspectProgram, Programs,
+                       ReviewedTools)
 from .registry import AgentRegistry, RegistrySealedError
-from .specialists import (AnalystAgent, CoderAgent, DebuggerAgent, EditorAgent,
+from .specialists import (AnalystAgent, CoderAgent, ConnectorAgent, DebuggerAgent, EditorAgent,
                           MemoryKeeperAgent, OperatorAgent, PlannerAgent, ReaderAgent, ResearcherAgent,
                           ReviewerAgent, TesterAgent, WriterAgent)
 from .task_critic import TaskCritic
@@ -21,8 +23,9 @@ from .testing import RunTests
 from .tools import (ApprovalRequest, Tool, ToolRefused, ToolRegistry, ToolRunner,
                     ask_at_terminal)
 from .web import FetchPage
-from .workflows import (EditDocument, Forget, ListMemories, Operate, ReadDocument, ReadPage,
-                        Recall, Remember, ReviewedCode, TestCode, UndoEdit, Workflow)
+from .workflows import (ConnectProgram, EditDocument, Forget, ListMemories, Operate,
+                        ReadDocument, ReadPage, Recall, Remember, ReviewedCode, TestCode,
+                        UndoEdit, UseProgram, Workflow)
 
 __all__ = [
     "Agent",
@@ -65,6 +68,14 @@ __all__ = [
     "FetchPage",
     "ReadPage",
     "ResearcherAgent",
+    "Programs",
+    "InspectProgram",
+    "AcceptProgram",
+    "ReviewedTools",
+    "CallProgram",
+    "ConnectProgram",
+    "UseProgram",
+    "ConnectorAgent",
     "Memories",
     "SaveMemory",
     "ReadMemories",

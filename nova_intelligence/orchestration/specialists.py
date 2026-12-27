@@ -7,6 +7,7 @@ not make that impossible, so an answer is a draft and never a decision.
 """
 
 import hashlib
+import json
 import re
 
 from .command_list import COMMANDS, value_for
@@ -287,6 +288,47 @@ class OperatorAgent(SpecialistAgent):
         return {"command": name, "value": value}
 
 
+class ConnectorAgent(SpecialistAgent):
+    """Picks one tool of a program and fills in its input. Code checks both, and a person
+    still has to approve them."""
+
+    NAME = "connector"
+    REQUIRED_PERMISSIONS = frozenset({"agent:connector"})
+    INSTRUCTIONS = (
+        "You pick the one tool that does what the request asks, and fill in its input. The "
+        "material lists the tools, one on each line, with the input each one takes.\n"
+        "- Take every value from the request, word for word. Never make one up.\n"
+        "- Leave out an optional input that the request does not mention.\n"
+        "- If no tool does exactly what is asked, or the request leaves out a needed value, "
+        "the tool is none.\n"
+        "Reply with exactly two lines:\n"
+        "TOOL: the name of the tool, or none\n"
+        "INPUT: its input as one JSON object, or {}"
+    )
+
+    def read_answer(self, response):
+        found = re.fullmatch(r"\s*(?:```\w*\s*)?TOOL: *(\S+)\s*(?:INPUT:?\s*(.*?))?\s*(?:```\s*)?",
+                             response, re.S)
+        if found is None:
+            raise UnusableAnswer("TOOL_UNREADABLE", "The model did not name a tool in the form "
+                                 "asked for")
+        if found[1] == "none":
+            raise UnusableAnswer("NO_TOOL_FITS", "The model found no tool for that, or your "
+                                 "request leaves out something the tool needs")
+        text = found[2] or "{}"
+        # The model often writes a path such as C:\new as it is, where \n means a new line.
+        for text in (text, text.replace("\\", "\\\\")):
+            try:
+                given = json.loads(text)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(given, dict) and not any(
+                    re.search(r"[\x00-\x1f]", v) for v in given.values() if isinstance(v, str)):
+                return {"tool": found[1], "input": json.dumps(given)}
+        raise UnusableAnswer("TOOL_UNREADABLE", "The model did not give the tool's input in the "
+                             "form asked for")
+
+
 # The only steps a plan may use: every specialist that needs no file, and the workflow.
 PLAN_STEPS = {
     "coder": "writes or edits Python code",
@@ -346,4 +388,4 @@ class PlannerAgent(SpecialistAgent):
 
 SPECIALISTS = (CoderAgent, ReviewerAgent, WriterAgent, DebuggerAgent, AnalystAgent,
                PlannerAgent, ReaderAgent, EditorAgent, TesterAgent, OperatorAgent,
-               ResearcherAgent, MemoryKeeperAgent)
+               ResearcherAgent, MemoryKeeperAgent, ConnectorAgent)
