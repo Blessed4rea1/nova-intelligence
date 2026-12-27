@@ -175,4 +175,23 @@ class TestCode(Workflow):
         return {**result, "tests": tests}
 
 
-WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode)
+class Operate(Workflow):
+    """Has the model pick one command from a fixed list and runs it, once a person has
+    approved it.
+
+    The model never sees the result, so text in a project can't steer it. It always uses
+    the default model, like the other workflows that use a tool.
+    """
+
+    NAME = "operate"
+    AGENTS = ("operator", "tool:run_command")
+
+    def steps(self, task_input):
+        if set(task_input) != {"request"}:
+            raise ValueError("needs exactly a request")
+        chosen = yield "operator", {"request": task_input["request"]}
+        command = {"command": chosen["command"], "value": chosen["value"]}
+        return {**(yield "tool:run_command", dict(command)), **command}
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate)
