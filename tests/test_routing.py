@@ -51,15 +51,28 @@ class TestRoute(unittest.TestCase):
 
     def test_quality_on_unseen_requests_has_not_dropped(self):
         rows = [(wanted, got) for wanted, got, _, _ in measure(self.router) if wanted]
-        self.assertGreaterEqual(sum(w == g for w, g in rows), 70)
-        self.assertLessEqual(sum(g not in (w, None) for w, g in rows), 6)
+        self.assertGreaterEqual(sum(w == g for w, g in rows), 92)
+        self.assertLessEqual(sum(g not in (w, None) for w, g in rows), 15)
 
     def test_unknown_words_mean_ask(self):
         for text in ("zxqv blorp", "????", "Zanzibar"):
             found = self.router.route(text)
             self.assertIsNone(found.agent)
-            self.assertAlmostEqual(found.confidence, 0.25, places=2)
+            self.assertAlmostEqual(found.confidence, 1 / len(AGENTS), places=2)
             self.assertEqual(sorted(found.options), sorted(AGENTS))
+
+    def test_planner_is_never_suggested(self):
+        self.assertEqual(set(AGENTS), {"coder", "debugger", "analyst", "reviewer", "writer",
+                                       "assistant"})
+        self.assertNotIn("planner", self.router.route("Split this job into steps").options)
+
+    def test_code_that_fails_goes_to_the_debugger_and_data_to_the_analyst(self):
+        for text, agent in (("I get a TypeError in this function", "debugger"),
+                            ("Write a function that adds two numbers", "coder"),
+                            ("Is this code correct?", "reviewer"),
+                            ("What is the total of this column?", "analyst")):
+            with self.subTest(text):
+                self.assertEqual(self.router.route(text).agent, agent)
 
     def test_unknown_words_add_no_confidence(self):
         plain = self.router.route("review this code")
@@ -143,12 +156,12 @@ class TestOutcomes(DatabaseBase):
                            task_router=TaskRouter(path))
 
     def test_the_outcome_is_kept_but_never_the_text(self):
-        self.runtime.record_route(self.runtime.route(SECRET), "coder", "t1")
+        self.runtime.record_route(self.runtime.route(SECRET), "debugger", "t1")
         self.runtime.record_route(self.runtime.route("zxqv"), "llm", "t2")
         self.runtime.record_route(self.runtime.route("Proofread this essay"), "coder", "t3")
         self.assertEqual(
             self.sql("SELECT env,config_id,task_id,category,success,error FROM telemetry"),
-            [("real", "task_router@v1", "t1", "coder", 1, None),
+            [("real", "task_router@v1", "t1", "debugger", 1, None),
              ("real", "task_router@v1", "t2", "assistant", 0, "abstain"),
              ("real", "task_router@v1", "t3", "coder", 0, None)])
         self.assertNotIn(b"Zanzibar", Path(self.path).read_bytes())
@@ -162,8 +175,9 @@ class TestOutcomes(DatabaseBase):
 
     def test_bad_outcomes_are_refused(self):
         found = self.runtime.route(SECRET)
-        with self.assertRaises(ValueError):
-            self.runtime.record_route(found, "ghost", "t")
+        for name in ("ghost", "planner"):
+            with self.assertRaises(ValueError):
+                self.runtime.record_route(found, name, "t")
         with self.assertRaises(ValueError):  # suggested by the built-in settings
             self.runtime.record_route(self.build().route(SECRET), "coder", "t")
         with self.assertRaises(RuntimeError):
@@ -235,7 +249,7 @@ class TestCommands(DatabaseBase):
     def test_cycle_and_report(self):
         self.run_main(cli.main, "--db", self.path, "--agent", "task_router", "cycle")
         out = self.run_main(cli.main, "--db", self.path, "--agent", "task_router", "report")[1]
-        self.assertIn('"benchmark_n": 100', out)
+        self.assertIn('"benchmark_n": 150', out)
 
 
 if __name__ == "__main__":

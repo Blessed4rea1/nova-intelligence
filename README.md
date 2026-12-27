@@ -116,16 +116,18 @@ agent = found.agent or ask_user(found.options)     # None means it's unsure, so 
 runtime.record_route(found, agent, "t4")           # optional: tells CIE what you wanted
 ```
 
-It chooses between `coder`, `reviewer`, `writer` and general questions, which go to `alia` if it is connected and to `llm` otherwise. It doesn't suggest `debugger`, `analyst`, `planner` or workflows yet. Try it with `python -m nova_intelligence.routing "your request"`.
+It chooses between `coder`, `debugger`, `analyst`, `reviewer`, `writer` and general questions, which go to `alia` if it is connected and to `llm` otherwise. Code that already fails goes to `debugger`, and new or changed behaviour to `coder`. It never suggests `planner`, which isn't reliable enough yet, or a workflow. Try it with `python -m nova_intelligence.routing "your request"`.
 
-Results on 112 handwritten requests that nothing was trained or tuned on (`--measure`):
+Results on 162 handwritten requests that nothing was trained or tuned on (`--measure`):
 
 | Requests | Right | Asked | Wrong |
 |---|---|---|---|
-| 100 with a clear destination | 71 | 23 | 6 |
-| 12 too vague to send anywhere, such as "fix this" | | 4 | 8 |
+| 150 with a clear destination | 93 | 42 | 15 |
+| 12 too vague to send anywhere, such as "fix this" | | 8 | 4 |
 
-It often guesses on very vague requests, so show the user where a request is going. The same author wrote the training and test requests, so expect real use to go somewhat worse.
+**About 1 suggestion in 7 is wrong, so always let the user confirm it.** `coder` is the weakest, with 7 of 25 wrong, mostly sent to `analyst`. When the router asks, the right agent is one of its first two options in 38 of 42 cases.
+
+More agents made the choice harder. On the 98 requests also used when there were four choices, it now gets 63 right and 10 wrong, against 71 and 5 before. The same author wrote the training and test requests, so expect real use to go somewhat worse.
 
 **CIE can improve it** in its own database, `nova_router.db`. CIE refuses to open one agent's database for another.
 
