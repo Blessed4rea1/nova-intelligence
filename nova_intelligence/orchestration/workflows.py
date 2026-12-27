@@ -152,4 +152,27 @@ class UndoEdit(Workflow):
         return dict((yield "tool:undo_change", {"change": task_input["change"]}))
 
 
-WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit)
+class TestCode(Workflow):
+    """Reads one Python file, has the model write tests for it, and runs them in the sandbox.
+
+    A person approves the reading, then the exact code and tests. The file itself is
+    never changed.
+    """
+
+    NAME = "test-code"
+    AGENTS = ("tool:read_file", "tester", "tool:run_tests")
+    __test__ = False  # not a test itself
+
+    def steps(self, task_input):
+        if set(task_input) != {"request", "path"}:
+            raise ValueError("needs exactly a request and a path")
+        request, path = task_input["request"], task_input["path"]
+        if not request.strip() or not path.lower().endswith(".py"):
+            raise ValueError("needs a request and a Python file")
+        code = (yield "tool:read_file", {"path": path})["text"].replace("\r\n", "\n")
+        tests = (yield "tester", {"request": request, "material": code})["tests"]
+        result = yield "tool:run_tests", {"code": code, "tests": tests}
+        return {**result, "tests": tests}
+
+
+WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode)
