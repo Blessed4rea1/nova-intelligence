@@ -34,6 +34,10 @@ class ProviderTimeoutError(ProviderError):
     """Provider request timed out."""
 
 
+class ProviderConnectionError(ProviderError):
+    """The request never fully reached the provider, so it is safe to send again."""
+
+
 class ProviderHTTPError(ProviderError):
     """Provider returned an unsuccessful HTTP status."""
 

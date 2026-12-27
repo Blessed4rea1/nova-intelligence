@@ -2,6 +2,7 @@
 
 from nova_intelligence.providers import (
     ProviderConfigurationError,
+    ProviderConnectionError,
     ProviderError,
     ProviderRouter,
     ProviderTimeoutError,
@@ -131,6 +132,14 @@ class LLMAgent(Agent):
                 success=False,
                 error_code="PROVIDER_TIMEOUT",
                 error_message="The language model did not answer in time",
+            )
+        except ProviderConnectionError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_UNREACHABLE",
+                error_message="The language model could not be reached",
             )
         except ProviderError:
             return ExecutionResult(

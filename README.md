@@ -39,6 +39,20 @@ monitor ─► canary check ─► analyse ─► propose ─► Guardian ─►
 - Every config change is saved in the same transaction as its audit record. Only `promote` (with a token), `rollback` and canary confirmation can change production state.
 - A deploy token is used once, enforced atomically by a `PRIMARY KEY`, so two promotions running at once can't share a token.
 
+## Ask NOVA
+```bash
+python -m nova_intelligence "Which month had the highest sales?" --file sales.csv
+```
+
+NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
+
+- **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions. It can't use a cloud model, `planner`, a workflow or ALIA. It never runs code or changes the file you give it.
+- **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
+- **It keeps two databases** in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither holds your request, file or answer.
+- `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
+- The exit code is 0 for an answer, 1 if there was none or you cancelled, and 2 if NOVA could not start. An answer that Critic labels `FAILED` still exits with 0.
+
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
@@ -56,6 +70,7 @@ Each agent has a total time limit per task: 150 s for `llm` and the specialist a
 |---|---|
 | `TASK_TIMEOUT` | The task passed its total limit |
 | `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
+| `PROVIDER_UNREACHABLE` | The request never fully reached the model, so it is safe to send again |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 
 **A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
@@ -214,6 +229,7 @@ Every task is recorded in a tamper-evident log, `nova_tasks.db`, separate from C
 
 ## Usage
 ```bash
+python -m nova_intelligence "your request"     # suggest an agent, confirm, run
 python -m nova_intelligence.cie cycle -n 6     # run improvement cycles
 python -m nova_intelligence.cie report         # read-only: baseline vs current, held-out
 python -m nova_intelligence.cie status         # read-only
