@@ -1,0 +1,68 @@
+# Threat model
+
+What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer. NOVA has no website, no remote access and no accounts yet. Review this again before it gets any of them.
+
+## What is protected
+
+1. Your files, programs and accounts
+2. Private text: files, notes, questions, passwords and keys
+3. NOVA's records of what it did, and CIE's production settings
+4. Your judgement: an approval is worth something only if you can see what you approve
+
+## Who is trusted
+
+| | Trusted? |
+|---|---|
+| You, at the keyboard | Yes. Whoever can use your Windows account can use NOVA. It has no sign-in of its own |
+| NOVA's own code, Python, Windows, Git and Ollama | Yes |
+| Everything the model says | **No**, even about harmless text |
+| Files, web pages, notes and what programs answer | **No**. They are information, never instructions |
+| An MCP program you listed | **No**, but once you approve it, it can do whatever you can |
+| ALIA | Kept apart by login and settings, not contained |
+
+**The main rule:** a model can only suggest. NOVA's code decides what may be asked for, and you approve each action that changes, sends or runs something, and each file or page a request opens. Two things need no approval: a file you name with `--file`, and looking at NOVA's own notes and lists.
+
+## What could go wrong
+
+| Threat | What stops it | Proved by |
+|---|---|---|
+| Text in a file, page or note tells the model to do something | The model has no tools. Each command has fixed steps, set before anything is opened | `test_attacks.TestObedientModel`, `test_files`, `test_web` |
+| The model asks for a different action, or claims you approved | Only the exact 4-digit code approves, it is new each time, and what was shown is what runs | `test_attacks.TestObedientModel`, `test_tools` |
+| The model's plan adds a file, page or action | Files and pages come from your words only. Plans can use only helpers that answer | `test_attacks`, `test_jobs` |
+| Something runs without permission | Every agent, workflow and tool needs its own permissions, checked before you are asked or the model is called. A task can't name a tool directly | `test_attacks.TestPermissions` |
+| Permissions are forged or changed | The authority seals them, and checks them against the policy each time | `test_runtime`, `test_tools` |
+| Hidden characters disguise an approval, an answer or an error | Approvals show them as codes. Elsewhere they are removed | `test_attacks.TestScreen`, `test_tools` |
+| Code from the model does harm | It runs only with `--test`, after you approve it, in a Windows sandbox with no files or network | `test_sandbox`, `test_testing` |
+| A command changes something | A fixed list of commands that only look, in a process Windows stops from writing | `test_commands` |
+| A page leads NOVA into your home network | Private addresses are refused, and the address that was checked is the one used | `test_web` |
+| A file leads outside the folders you chose, or to a password | Real paths, no links, chosen folders only, and refused names and contents | `test_files`, `test_changes` |
+| A program changes its tools after you accepted them | It is refused until you look again | `test_programs` |
+| Private text reaches a cloud model | The command has no cloud model. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys | `test_guardian_critic`, `test_provider_router`, `test_status` |
+| Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_task_log` |
+| The records are edited | A hash chain with its end stored outside the database | `test_task_log`, `test_cie_integrity` |
+| CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
+| NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
+| New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test | `test_attacks.TestCode` |
+
+## What nothing here stops
+
+- **You approve something harmful.** Read what the question shows. An answer can also be wrong or persuade you to do something yourself.
+- **Wrong answers.** These tests are about what NOVA does, not whether it is right.
+- **Another program running as you** can change NOVA's code, databases and records, including the stored end of the hash chain. Keep a copy off this computer.
+- **A program you approve with `--use`** is not contained.
+- **Hostile code inside ALIA** is not contained.
+- **Unusual secrets.** NOVA recognises common shapes of keys, not every one.
+- **Someone at your unlocked computer.** NOVA's notes and `nova_memory.db` are not encrypted.
+- **Unknown faults** in Windows, Python, Git or Ollama.
+
+## Still to do in Milestone 5
+
+- An automatic check that no key reaches the repository, the records or a program NOVA starts
+- One command that verifies every record NOVA keeps
+- Backup of NOVA's own data, with a restore drill
+- Personal and commercial data kept apart
+- Sign-in, when the dashboard arrives in Milestone 6
+
+## Keeping it true
+
+A new agent, workflow or tool needs a row in `TestPermissions`. A file that gains a new way to act needs one in `TestCode`. A new command needs a test in `TestObedientModel`, which nothing checks automatically.
