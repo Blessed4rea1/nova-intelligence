@@ -22,6 +22,10 @@ class ProviderConfigurationError(ProviderError):
     """Provider configuration is missing or invalid."""
 
 
+class ProviderNotLocalError(ProviderConfigurationError):
+    """The model would run on someone else's computer. Nothing was sent to it."""
+
+
 class ProviderAuthenticationError(ProviderError):
     """Provider rejected the supplied credentials."""
 

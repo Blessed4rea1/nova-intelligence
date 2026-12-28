@@ -10,14 +10,22 @@ from urllib.parse import urlsplit
 from .contracts import (
     ChatProvider,
     ProviderConfigurationError,
+    ProviderNotLocalError,
     ProviderProtocolError,
     validate_messages,
 )
 from .transport import MAX_TIMEOUT_SECONDS, post_json
 
 
+CHECK_SECONDS = 10.0  # reading a model's details takes no thinking
+
+
 class OllamaProvider(ChatProvider):
-    """Chat provider restricted to a local Ollama loopback endpoint."""
+    """Chat provider restricted to a local Ollama endpoint and the models it runs itself.
+
+    Ollama can also offer models that run on its makers' servers. They answer at the same
+    local address, so before every chat the provider asks Ollama where the model runs.
+    """
 
     REQUIRED_PERMISSIONS = frozenset()
 
@@ -84,8 +92,25 @@ class OllamaProvider(ChatProvider):
         # None keeps the model's own setting. 0 makes answers nearly repeatable.
         self.temperature = temperature
 
+    def check(self) -> Mapping[str, Any]:
+        """Return the model's details, or raise ProviderError if it can't be used.
+
+        Sends only the model's name. The model isn't started. A model that doesn't
+        clearly run on this computer raises ProviderNotLocalError.
+        """
+        found = post_json(self.base_url + "/api/show", {"model": self.model}, {},
+                          min(self.timeout, CHECK_SECONDS), use_environment_proxy=False)
+        details = found.get("details")
+        # A remote model names its host, and has no file format of its own.
+        if (found.get("remote_host") or found.get("remote_model")
+                or self.model.lower().endswith((":cloud", "-cloud"))
+                or not isinstance(details, dict) or not details.get("format")):
+            raise ProviderNotLocalError("The model does not run on this computer")
+        return details
+
     def chat(self, messages: Sequence[Mapping[str, Any]]) -> str:
         validated = validate_messages(messages)
+        self.check()
 
         body = {"model": self.model, "messages": validated, "stream": False}
         if self.temperature is not None:

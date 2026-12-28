@@ -50,7 +50,9 @@ NOVA suggests an agent, waits for you, runs the task on the local Ollama model, 
 - **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). `planner` is used only by `--do`. It can't use a cloud model, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
-- `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
+- `--model NAME` picks another model Ollama has. It must run on this computer. Ollama can also offer models that run on its own servers. NOVA asks Ollama about the model before every request, and sends nothing to one of those (`PROVIDER_NOT_LOCAL`).
+- `--status` shows whether the model is ready and how its last 50 tasks went. It starts nothing and sends Ollama only the model's name.
+- The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
 - The exit code is 0 for an answer, 1 if there was none or you cancelled, and 2 if NOVA could not start. An answer that Critic labels `FAILED` still exits with 0.
 
 ### Ask about a document
@@ -173,6 +175,7 @@ Each agent has a total time limit per task: 150 s for `llm` and the specialist a
 |---|---|
 | `TASK_TIMEOUT` | The task passed its total limit |
 | `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
+| `PROVIDER_NOT_LOCAL` | Ollama would run the model on another computer, so nothing was sent |
 | `PROVIDER_UNREACHABLE` | The request never fully reached the model, so it is safe to send again |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 

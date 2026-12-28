@@ -164,7 +164,8 @@ class TestTemperature(unittest.TestCase):
         from unittest import mock
         for temperature, options in ((None, None), (0, {"temperature": 0})):
             with mock.patch("nova_intelligence.providers.ollama.post_json",
-                            return_value={"message": {"content": "x"}}) as post:
+                            return_value={"details": {"format": "gguf"},
+                                          "message": {"content": "x"}}) as post:
                 OllamaProvider(temperature=temperature).chat([{"role": "user", "content": "x"}])
             self.assertEqual(post.call_args[0][1].get("options"), options)
 

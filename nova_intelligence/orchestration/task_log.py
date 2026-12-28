@@ -138,6 +138,26 @@ class TaskLog:
             self._write(INTERRUPTED, task)
         return found
 
+    def recent(self, agents, limit):
+        """The newest finished runs of these agents, newest first, as
+        ``(agent, error_code, seconds)``. error_code is None for a success."""
+        with self._mutex:
+            if self._store is None:
+                raise TaskLogUnavailable("the task log is closed")
+            rows = self._store.q("SELECT action, payload FROM audit WHERE action IN (?, ?) "
+                                 "ORDER BY id DESC", (STARTED, FINISHED))
+        finished, found = {}, []
+        for row in rows:  # a run's finish comes before its start here
+            entry = json.loads(row["payload"])
+            if row["action"] == FINISHED:
+                finished[entry["run"]] = entry
+            elif entry["agent"] in agents and entry["run"] in finished:
+                end = finished[entry["run"]]
+                found.append((entry["agent"], end["error_code"], end["duration_ms"] / 1000))
+                if len(found) == limit:
+                    break
+        return found
+
     def _write(self, action, payload):
         with self._mutex:
             if self._store is None:

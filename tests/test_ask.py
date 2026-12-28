@@ -40,7 +40,19 @@ class Scripted(ChatProvider):
         return reply
 
 
-class AskTests(unittest.TestCase):
+class Local(Scripted):
+    """Also says whether its model is ready. An exception is raised instead."""
+    REQUIRED_PERMISSIONS = frozenset()
+    model = "small:3b"
+    found = {"parameter_size": "3.1B", "quantization_level": "Q4\x1b[2J"}
+
+    def check(self):
+        if isinstance(self.found, Exception):
+            raise self.found
+        return self.found
+
+
+class AskBase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -90,6 +102,8 @@ class AskTests(unittest.TestCase):
 
     # --- confirming -----------------------------------------------------------
 
+
+class AskTests(AskBase):
     def test_accepting_the_suggestion_runs_it(self):
         self.assertEqual(self.run_nova(DEBUG, replies=["y"]), 0)
         self.assertIn("Suggested agent: debugger", self.out)

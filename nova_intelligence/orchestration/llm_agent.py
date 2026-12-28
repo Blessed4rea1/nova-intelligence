@@ -4,6 +4,7 @@ from nova_intelligence.providers import (
     ProviderConfigurationError,
     ProviderConnectionError,
     ProviderError,
+    ProviderNotLocalError,
     ProviderRouter,
     ProviderTimeoutError,
     validate_messages,
@@ -117,6 +118,14 @@ class LLMAgent(Agent):
             response = self.router.chat(
                 validated_messages,
                 provider=provider,
+            )
+        except ProviderNotLocalError:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_NOT_LOCAL",
+                error_message="The model does not run on this computer, so nothing was sent",
             )
         except ProviderConfigurationError:
             return ExecutionResult(
