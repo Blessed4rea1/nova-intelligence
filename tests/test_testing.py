@@ -121,7 +121,10 @@ class TestRunner(OpenSandbox):
         self.problem("file could not be loaded: SystemExit", code="import sys\nsys.exit()\n")
         self.problem("tests could not be loaded", tests=TESTS + "nope()\n")
         self.problem("ended before", code="import os\nos._exit(0)\n")
-        self.problem("ended before", code="x = " + "-" * 100000 + "1\n")  # Python itself crashes
+        # Python itself crashes, or from 3.13.17 says that it's too complex.
+        found = self.go(code="x = " + "-" * 100000 + "1\n")
+        self.assertEqual(found["status"], "not_run")
+        self.assertRegex(found["problem"], "ended before|file is not valid Python: MemoryError")
 
 
 class TestTool(FileBase):

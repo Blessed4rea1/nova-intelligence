@@ -147,7 +147,8 @@ class TestMessages(unittest.TestCase):
     """Whatever goes wrong with a request, the key is not in what NOVA says about it."""
 
     def failure(self, key, problem):
-        with mock.patch.dict(os.environ, NVIDIA_API_KEY=key), \
+        # A plain copy, because newer versions of Python refuse some of these keys themselves.
+        with mock.patch.object(os, "environ", {**os.environ, "NVIDIA_API_KEY": key}), \
                 mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=problem):
             try:
                 NVIDIAProvider("m").chat(HELLO)

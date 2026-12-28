@@ -285,8 +285,11 @@ class TestFetch(unittest.TestCase):
     def test_a_page_that_is_too_hard_to_read(self):
         with mock.patch.object(web, "CONVERT_SECONDS", 1.0):
             began = time.monotonic()
-            self.refused("into text", reply("<!--" * 100_000))
+            # Newer versions of Python read this quickly, and find no text.
+            self.refused("into text|has no text", reply("<!--" * 100_000))
             self.assertLess(time.monotonic() - began, 5)
+        with mock.patch.object(web, "CONVERT_SECONDS", 0.001):  # too slow on any version
+            self.refused("into text", reply())
 
     def test_the_converter_gets_nothing_private(self):
         with mock.patch.dict("os.environ", NOVA_KEY="x"), \

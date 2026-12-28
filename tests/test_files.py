@@ -74,7 +74,8 @@ class TestReadFile(FileBase):
         paths = ["notes.txt", "", "\\\\server\\share\\a.txt", "//server/share/a.txt",
                  "\\\\?\\" + self.path, "\\\\.\\" + self.path, self.path + ":hidden",
                  self.path + ":hidden.txt", self.path + "\n", self.path + "\0",
-                 self.path + "\u202e"]
+                 self.path + "\u202e", os.path.join(self.folder, "COM1.md"),
+                 os.path.join(self.folder, "aux", "a.txt")]
         if os.name == "nt":
             paths += ["C:notes.txt", "/\\server\\share\\a.txt", os.path.join(self.folder, "CON"),
                       os.path.join(self.folder, "NUL.txt")]
@@ -83,6 +84,10 @@ class TestReadFile(FileBase):
             for path in paths:
                 with self.subTest(repr(path)), self.assertRaises(ToolRefused):
                     self.tool.check({"path": path})
+
+    def test_names_that_only_look_like_devices(self):
+        for name in ("console.txt", "nullable.py", "com10.md", "my con.txt"):
+            self.assertIsNone(files.DEVICE.search(os.path.join(self.folder, name)), name)
 
     def test_network_paths_are_refused_for_what_they_are(self):
         """Not just because no chosen folder happens to be on the network."""

@@ -25,6 +25,11 @@ SECRET_NAMES = re.compile(r"secret|passw|credential|token|api[-_ ]?key|private[-
 LINK = 0x20000000  # Windows sets this on links and junctions, not on OneDrive files
 
 
+# Older Windows opens a device for these names in any folder, whatever their ending.
+DEVICE = re.compile(r"[\\/](?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])"
+                    r" *(?:\.[^\\/]*)?(?:[\\/]|$)", re.I)
+
+
 def is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & LINK)
 
@@ -76,7 +81,8 @@ class FileTool(Tool):
         # Text rules come first: merely looking at a path like \\server\share
         # would send the user's Windows login to that server.
         if (not os.path.isabs(path) or path.startswith(("\\\\", "//"))
-                or ":" in os.path.splitdrive(path)[1] or not path.isprintable()):
+                or ":" in os.path.splitdrive(path)[1] or not path.isprintable()
+                or DEVICE.search(path)):
             raise ToolRefused("Give the full path of a file on this computer")
         path = os.path.abspath(path)
         folder = next((f for f in self._folders if _inside(path, f)), None)
