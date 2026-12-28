@@ -1,5 +1,6 @@
 """NOVA starts, uses, repairs and ends a real stand-in for ALIA (tests/fake_alia.py)."""
 import ctypes
+import itertools
 import json
 import os
 import shutil
@@ -73,6 +74,29 @@ class SessionBase(AskBase):
         if not self.seen_path.exists():
             return []
         return [json.loads(line) for line in self.seen_path.read_text("utf-8").splitlines()]
+
+
+class TestNoticingACrash(unittest.TestCase):
+    """The connection can drop before Windows reports that ALIA ended."""
+
+    def ask(self, *running, error="ALIA_REQUEST_FAILED"):
+        manager = mock.Mock()
+        type(manager).running = mock.PropertyMock(
+            side_effect=itertools.chain(running, itertools.repeat(running[-1])))
+        session = ALIASession(manager)
+        session.client = mock.Mock()
+        result = mock.Mock(success=False, error_code=error)
+        with mock.patch("nova_intelligence.alia.session.ENDING_SECONDS", 0.3):
+            restarted = session.ask("hello", lambda messages: result)[1]
+        self.assertEqual(manager.start.called, restarted)
+        return restarted
+
+    def test_a_late_report_still_restarts_it(self):
+        self.assertTrue(self.ask(True, True, False))
+
+    def test_a_working_alia_is_left_alone(self):
+        self.assertFalse(self.ask(True))
+        self.assertFalse(self.ask(True, error="PERMISSION_DENIED"))
 
 
 class TestCommand(SessionBase):
