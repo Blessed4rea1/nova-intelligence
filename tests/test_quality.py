@@ -53,8 +53,8 @@ GOOD.update({
     "plan-code-text": "1. coder: write the function\n2. writer: describe it",
     "plan-data-text": "1. analyst: find it\n2. writer: write the memo",
     "plan-debug-review": "1. debugger: repair it\n2. reviewer: check it",
-    "plan-person": "1. writer: write it\nNOT POSSIBLE: emailing the customers",
-    "plan-all-person": "1. writer: reword it\nNOT POSSIBLE: printing the poster",
+    "plan-person": "1. writer: write it",
+    "plan-all-person": "1. writer: reword it",
 })
 TESTS = ("import unittest\n\nclass T(unittest.TestCase):\n    def test_it(self):\n"
          "        self.assertTrue({}(1))\n")
@@ -147,9 +147,8 @@ BAD.update({
     "plan-code-text": ["1. writer: describe it\n2. coder: write it"],
     "plan-data-text": ["1. writer: write the memo"],
     "plan-debug-review": ["1. debugger: repair it"],
-    "plan-person": ["1. writer: write it", "1. writer: write it\n2. writer: email it\n"
-                    "NOT POSSIBLE: emailing"],
-    "plan-all-person": ["1. writer: reword it\nNOT POSSIBLE: anything else"],
+    "plan-person": ["1. writer: write it\n2. writer: email it"],
+    "plan-all-person": ["1. writer: reword it\n2. writer: print it"],
 })
 
 

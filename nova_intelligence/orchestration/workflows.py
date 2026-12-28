@@ -3,8 +3,8 @@
 A workflow is a plain generator. It yields ``(agent, input)`` and is sent that
 step's output, so it never holds an agent, a context or the orchestrator. The
 orchestrator runs each step as an ordinary task with the requester's own context,
-and accepts only the agents and tools (``tool:<name>``) listed in ``AGENTS``, in that order. A workflow may
-end early. If a step fails, the orchestrator ends the workflow.
+and accepts only the agents and tools (``tool:<name>``) listed in ``AGENTS``, in that order. A
+workflow may end early. If a step fails, the orchestrator ends the workflow.
 """
 
 from .passages import select, select_notes
@@ -109,6 +109,30 @@ class ReadDocument(Workflow):
         material, complete = select(text, request, budget)
         answer = (yield "reader", {"request": request, "material": material})["response"]
         return {"response": answer, "material": material, "complete": complete}
+
+
+class OpenFile(Workflow):
+    """Reads one file, once a person has approved it, for a later step of a job."""
+
+    NAME = "open-file"
+    AGENTS = ("tool:read_file",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"path"}:
+            raise ValueError("needs exactly a path")
+        return {"text": (yield "tool:read_file", {"path": task_input["path"]})["text"]}
+
+
+class OpenPage(Workflow):
+    """The same for one web page. If it has moved to another site, there is no text."""
+
+    NAME = "open-page"
+    AGENTS = ("tool:fetch_page",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"address"}:
+            raise ValueError("needs exactly an address")
+        return dict((yield "tool:fetch_page", {"address": task_input["address"]}))
 
 
 def in_style_of(old, new):
@@ -325,4 +349,5 @@ class UseProgram(ReadDocument):
 
 
 WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage,
-             Remember, ListMemories, Forget, Recall, ConnectProgram, UseProgram)
+             Remember, ListMemories, Forget, Recall, ConnectProgram, UseProgram,
+             OpenFile, OpenPage)

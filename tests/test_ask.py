@@ -120,7 +120,7 @@ class AskTests(unittest.TestCase):
         self.assertEqual(set(nova.AGENTS), set(ROUTED) - {"assistant"} | {"llm"})
         self.assertNotIn("planner", nova.AGENTS)
 
-    def test_the_policy_allows_no_cloud_planner_or_memory(self):
+    def test_the_policy_allows_no_cloud_or_alia(self):
         self.assertEqual(set(nova.POLICY[nova.USER]),
                          {"llm:chat", "agent:coder", "agent:debugger", "agent:analyst",
                           "agent:reviewer", "agent:writer",
@@ -132,7 +132,8 @@ class AskTests(unittest.TestCase):
                           "tool:save_memory", "tool:read_memories", "tool:forget_memory",
                           "agent:memory-keeper",  # for --remember, --recall and --forget
                           "tool:inspect_program", "tool:accept_program",  # for --connect
-                          "tool:reviewed_tools", "tool:call_program", "agent:connector"})
+                          "tool:reviewed_tools", "tool:call_program", "agent:connector",
+                          "agent:planner"})  # for --do
 
     # --- what is sent and kept ------------------------------------------------
 
