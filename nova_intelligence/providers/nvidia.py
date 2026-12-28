@@ -13,7 +13,7 @@ from .contracts import (
     ChatProvider,
     ProviderAuthenticationError,
     ProviderConfigurationError,
-    ProviderProtocolError,
+    completion_text,
     validate_messages,
 )
 from .transport import MAX_TIMEOUT_SECONDS, post_json
@@ -103,30 +103,4 @@ class NVIDIAProvider(ChatProvider):
             self.timeout,
         )
 
-        choices = result.get("choices")
-
-        if not isinstance(choices, list) or not choices:
-            raise ProviderProtocolError(
-                "NVIDIA response did not contain completion choices"
-            )
-
-        first = choices[0]
-
-        if not isinstance(first, dict):
-            raise ProviderProtocolError("NVIDIA returned an invalid choice")
-
-        message = first.get("message")
-
-        if not isinstance(message, dict):
-            raise ProviderProtocolError(
-                "NVIDIA response did not contain a message object"
-            )
-
-        content = message.get("content")
-
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderProtocolError(
-                "NVIDIA response did not contain valid assistant text"
-            )
-
-        return content
+        return completion_text(result, "NVIDIA")

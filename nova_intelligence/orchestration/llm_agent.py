@@ -4,6 +4,7 @@ from nova_intelligence.providers import (
     ProviderConfigurationError,
     ProviderConnectionError,
     ProviderError,
+    ProviderLimitReached,
     ProviderNotLocalError,
     ProviderRouter,
     ProviderTimeoutError,
@@ -134,6 +135,14 @@ class LLMAgent(Agent):
                 success=False,
                 error_code="PROVIDER_CONFIGURATION_ERROR",
                 error_message="The requested provider is unavailable",
+            )
+        except ProviderLimitReached as exc:
+            return ExecutionResult(
+                task_id=task.task_id,
+                agent=self.NAME,
+                success=False,
+                error_code="PROVIDER_LIMIT_REACHED",
+                error_message=str(exc),
             )
         except ProviderTimeoutError:
             return ExecutionResult(

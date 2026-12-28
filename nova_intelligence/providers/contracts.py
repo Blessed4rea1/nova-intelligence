@@ -34,6 +34,10 @@ class ProviderRateLimitError(ProviderError):
     """Provider rate limit was reached."""
 
 
+class ProviderLimitReached(ProviderError):
+    """The daily limit set for this provider doesn't allow the request. Nothing was sent."""
+
+
 class ProviderTimeoutError(ProviderError):
     """Provider request timed out."""
 
@@ -101,6 +105,37 @@ def validate_messages(
         raise ValueError("The final conversation message must be from the user")
 
     return validated
+
+
+def completion_text(result: Mapping[str, Any], name: str) -> str:
+    """Return the text of a chat completion in OpenAI's format."""
+    choices = result.get("choices")
+
+    if not isinstance(choices, list) or not choices:
+        raise ProviderProtocolError(
+            "{} response did not contain completion choices".format(name)
+        )
+
+    first = choices[0]
+
+    if not isinstance(first, dict):
+        raise ProviderProtocolError("{} returned an invalid choice".format(name))
+
+    message = first.get("message")
+
+    if not isinstance(message, dict):
+        raise ProviderProtocolError(
+            "{} response did not contain a message object".format(name)
+        )
+
+    content = message.get("content")
+
+    if not isinstance(content, str) or not content.strip():
+        raise ProviderProtocolError(
+            "{} response did not contain valid assistant text".format(name)
+        )
+
+    return content
 
 
 class ChatProvider(ABC):

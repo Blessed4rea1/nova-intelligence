@@ -20,7 +20,11 @@ from .llm_agent import LLMAgent
 SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|\b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{20,}"           # OpenAI, Anthropic, Stripe
-    r"|\bnvapi-[A-Za-z0-9_-]{20,}"
+    r"|\bnvapi-[A-Za-z0-9_-]{20,}|\bgsk_[A-Za-z0-9]{20,}"  # NVIDIA, Groq
+    # Azure: the key in a connection string, and AI service keys, which hold this mark.
+    # Its older keys are 32 plain hex digits, like any checksum, so they aren't recognised.
+    r"|(?i:\b(?:Account|SharedAccess)Key)=[A-Za-z0-9+/]{40,}"
+    r"|\b[A-Za-z0-9]{40,60}JQQJ9[A-Za-z0-9]{20,40}\b"
     r"|\bgh[a-z]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{20,}"
     r"|\bAKIA[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{30,}|\bxox[a-z]-[A-Za-z0-9-]{10,}"
     r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\."   # signed web tokens
