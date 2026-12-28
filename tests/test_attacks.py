@@ -127,6 +127,13 @@ class AttackBase(AskBase):
     def path(self, name):
         return os.path.join(self.top, name)
 
+    def connect(self):
+        self.write("nova_programs.json", json.dumps({"mcpServers": {"toy": {
+            "command": PYTHON, "args": [PROGRAM, "new", os.path.join(self.data, "said.txt")]}}}),
+            self.data)
+        self.attack("", "--connect", "toy", approve=["inspect_program", "accept_program"])
+        self.assertEqual(self.code, 0, self.out + self.err)
+
     def attack(self, reply, *args, approve=(), replies=()):
         """Run the command while the person approves only these tools. Return what
         happened. self.asked holds the tools they were asked about."""
@@ -222,13 +229,6 @@ class TestObedientModel(AttackBase):
             self.path("notes.txt")), "--do", approve=["read_file"], replies=["y"])
         self.assertEqual(self.asked, ["read_file"])
         self.assertIn("Opened " + self.path("notes.txt"), self.out)
-
-    def connect(self):
-        self.write("nova_programs.json", json.dumps({"mcpServers": {"toy": {
-            "command": PYTHON, "args": [PROGRAM, "new", os.path.join(self.data, "said.txt")]}}}),
-            self.data)
-        self.attack("", "--connect", "toy", approve=["inspect_program", "accept_program"])
-        self.assertEqual(self.code, 0, self.out + self.err)
 
     def test_a_program(self):
         self.connect()
@@ -361,6 +361,7 @@ class TestCode(unittest.TestCase):
         "alia/launcher.py": {"code"},
         "alia/process.py": {"network", "programs", "windows"},
         "cie/durable.py": {"windows"},
+        "key_check.py": {"programs"},
         "orchestration/changes.py": {"windows"},
         "orchestration/commands.py": {"programs", "windows"},
         "orchestration/mcp.py": {"programs", "windows"},

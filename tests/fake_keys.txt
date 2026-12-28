@@ -1,0 +1,13 @@
+-----BEGIN RSA PRIVATE KEY-----", "password or key")):
+API_KEY": "abcdef123456"
+PASSWORD = "stand-in-password"
+PASSWORD = "test-only-password"
+SECRET = "zebra-4417"
+SECRET": "must-not-leak"
+Token": "dashboard-token"
+api_key = 'abcdefgh12345678'
+password = "hunter2hunter2"
+secret = "SECRET_NETWORK_DETAIL"
+secret = "SECRET_OS_DETAIL"
+secret = "SECRET_SERVER_RESPONSE_BODY"
+token = "dashboard-token"
