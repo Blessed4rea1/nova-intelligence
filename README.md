@@ -173,6 +173,13 @@ NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do
 
 [docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
+### Check for keys
+```bash
+python -m nova_intelligence.key_check
+```
+
+This looks for keys and passwords in the current Git project, with all its history and commit messages, and in NOVA's records. It shows where one is, never the key itself. `--data FOLDER` names the folder that holds the records. The test suite runs it on this repository, so a key can't be added unnoticed. It knows the common shapes of keys, so it can miss an unusual one. If it finds a real key, replace that key at once: Git still holds it after you delete it.
+
 ## Orchestration security boundary
 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) lists what could go wrong, what stops it, which tests prove it, and what nothing here stops. `tests/test_attacks.py` runs every command that uses a model, with one that says whatever an attacker wants.
 

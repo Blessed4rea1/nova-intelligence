@@ -128,6 +128,7 @@ class Sandbox:
                         "*{}:(OI)(CI)({})".format(self._sid, rights), "/Q"],
                        check=True, timeout=30, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env={"SystemRoot": os.environ["SystemRoot"]},
                        creationflags=subprocess.CREATE_NO_WINDOW)
 
     def _check(self):

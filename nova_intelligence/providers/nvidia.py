@@ -84,6 +84,12 @@ class NVIDIAProvider(ChatProvider):
                 "NVIDIA API key environment variable is not configured"
             )
 
+        # Python's own error for a header it can't send would hold the whole key.
+        if not re.fullmatch(r"[!-~]+", api_key.strip()):
+            raise ProviderConfigurationError(
+                "The NVIDIA API key holds characters that no key has. Copy it again"
+            )
+
         validated = validate_messages(messages)
 
         result = post_json(
