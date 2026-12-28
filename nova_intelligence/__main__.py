@@ -8,6 +8,7 @@ python -m nova_intelligence --memories | --forget NUMBER
 python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
 python -m nova_intelligence --do "a job of several steps"
 python -m nova_intelligence --status
+python -m nova_intelligence --alia PATH_TO_ALIA "your question"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -35,10 +36,14 @@ its tools. With --use, the model picks one of them and NOVA uses it. Each asks y
 
 With --do, NOVA suggests up to five steps and runs them only once you accept the whole list,
 or type your own. They only look and write answers, and opening a file or page still asks.
+
+With --alia, NOVA starts the sandbox copy of ALIA, asks for its password, and passes on
+your questions until you press Enter alone. Then it logs out and stops ALIA.
 """
 
 import argparse
 import contextlib
+import getpass
 import os
 import re
 import sqlite3
@@ -48,6 +53,9 @@ import time
 import uuid
 from collections import Counter
 
+from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
+from nova_intelligence.alia.sandbox import DEFAULT_MODEL
+from nova_intelligence.alia.session import ALIASession, sandbox_manager
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
                                              ContextAuthority, FetchPage, ForgetMemory,
@@ -82,6 +90,7 @@ AGENTS = {
 # --operate, --web, --connect, --use, --do and NOVA's memory, and nothing else: no cloud
 # model and no ALIA.
 USER = "local-user"
+ALIA_POLICY = {USER: ["alia:chat"]}  # with --alia, and nothing else
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
              "tool:undo_change", "agent:tester", "tool:run_tests",
@@ -493,6 +502,71 @@ def use(args, ask, provider):
     return 0
 
 
+def require_local_model(provider):
+    """ALIA sends its questions to Ollama itself, so NOVA checks the model first."""
+    try:
+        provider.check()
+    except ProviderError as exc:
+        raise Problem("ALIA's model can't be used: {}".format(CHECKS.get(
+            type(exc), "Ollama gave an answer NOVA can't read."))) from exc
+
+
+def log_in(session):
+    """Ask for the password until it is right. It is never shown, saved or logged."""
+    for _ in range(CONFIRM_TRIES):
+        password = getpass.getpass("ALIA sandbox password (hidden): ")
+        if not password:
+            break
+        try:
+            return session.login(password)
+        except ALIAAuthenticationError:
+            print("ALIA did not accept that password.")
+    raise Problem("you are not logged in to ALIA")
+
+
+def ask_alia(args, ask, provider):
+    """Talk to the sandbox copy of ALIA until the user presses Enter alone."""
+    question = args.request if args.request is not None else ask("What do you want to ask ALIA? ")
+    check_input(question, None)
+    if provider.model != DEFAULT_MODEL:
+        raise Problem("ALIA's sandbox uses only {}, so leave out --model".format(DEFAULT_MODEL))
+    require_local_model(provider)
+    manager = sandbox_manager(args.alia)
+    if not manager._password_is_configured():
+        raise Problem("ALIA's sandbox has no password yet. Set one up with: python -m "
+                      "nova_intelligence.alia.live_test --alia PATH_TO_ALIA")
+    authority, session, answered = ContextAuthority(ALIA_POLICY), ALIASession(manager), False
+    with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
+        try:
+            print("Starting the sandbox copy of ALIA. It doesn't know what your own ALIA "
+                  "remembers.", flush=True)
+            session.start()
+            log_in(session)
+            runtime = NovaRuntime(ProviderRouter({"ollama": provider}), session.client,
+                                  authority=authority, task_log=log)
+
+            def execute(messages):
+                return runtime.execute(Task("alia-" + uuid.uuid4().hex[:12], "alia",
+                                            {"messages": messages}, {}), authority.issue(USER))
+            while question.strip():
+                try:
+                    check_input(question, None)
+                    require_local_model(provider)
+                    print("Asking ALIA...", flush=True)
+                    result, restarted = session.ask(question, execute)
+                    answered = present(result) == 0 or answered
+                    if restarted:
+                        print("ALIA had stopped or was stuck, so NOVA started it again. Your "
+                              "question was not sent again.")
+                except Problem as exc:
+                    print("Not sent: {}".format(exc))
+                question = ask("\nAsk ALIA something else, or press Enter to finish: ")
+        finally:
+            session.close()
+    print("ALIA has been stopped.")
+    return 0 if answered else 1
+
+
 def show_plan(plan):
     print("\nThe steps. Nothing has run yet.")
     for number, step in enumerate(plan, 1):
@@ -670,6 +744,8 @@ def handle(args, ask, provider):
         raise Problem("{} is not a folder".format(args.data))
     if args.status:
         return status(args, provider)
+    if args.alia is not None:
+        return ask_alia(args, ask, provider)
     if args.read is not None:
         return read_document(args, ask, provider)
     if args.edit is not None:
@@ -757,6 +833,9 @@ def main(argv=None, ask=input, provider=None):
                        help="do a job of up to five steps. You see and accept them all first")
     files.add_argument("--status", action="store_true",
                        help="show whether the local model is ready and how its last tasks went")
+    files.add_argument("--alia", metavar="FOLDER",
+                       help="ask the sandbox copy of ALIA, given your ALIA project folder. You "
+                            "type its password at a hidden prompt")
     parser.add_argument("--folder", action="append",
                         help="where --read, --do, --edit, --undo and --test may look, or the "
                              "Git project for --operate (default: the current folder). Repeat "
@@ -774,7 +853,8 @@ def main(argv=None, ask=input, provider=None):
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.")
         return 1
-    except (Problem, ToolRefused, RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+    except (Problem, ToolRefused, ALIAClientError, RuntimeError, OSError,
+            sqlite3.DatabaseError) as exc:
         print("error: {}".format(exc), file=sys.stderr)
         return 2
 

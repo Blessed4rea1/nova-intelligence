@@ -37,6 +37,39 @@ class ALIAProcessError(RuntimeError):
     """Raised when the isolated ALIA process cannot be managed safely."""
 
 
+def _start_tied_to_nova(command, **options):
+    """Start a program that Windows ends, with everything it started, when NOVA ends.
+
+    Returns ``(process, job)``. Closing the job ends the program. It is held still until it
+    is in the job, so it can't start anything outside it.
+    """
+    if os.name != "nt":
+        return subprocess.Popen(command, **options), None
+    import ctypes
+
+    # Imported here because the orchestration package imports this one.
+    from ..orchestration.mcp import END_WITH_NOVA, SUSPENDED
+    from ..orchestration.sandbox import _api, _JobLimits
+
+    api = _api()
+    job = api["CreateJobObjectW"](None, None)
+    process = None
+    try:
+        limits = _JobLimits(flags=END_WITH_NOVA)
+        api["SetInformationJobObject"](job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        process = subprocess.Popen(command, creationflags=SUSPENDED, **options)
+        handle = int(process._handle)
+        api["AssignProcessToJobObject"](job, handle)
+        if ctypes.WinDLL("ntdll").NtResumeProcess(ctypes.c_void_p(handle)) != 0:
+            raise OSError("ALIA could not be started")
+        return process, job
+    except BaseException:
+        if process is not None:
+            process.kill()
+        api["CloseHandle"](job)
+        raise
+
+
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Prevent health checks from following HTTP redirects."""
 
@@ -63,6 +96,7 @@ class ALIAProcessManager:
         self.shutdown_timeout = shutdown_timeout
 
         self.process: Optional[subprocess.Popen] = None
+        self._job = None
         self.log_path = self.paths.runtime_dir / "alia.log"
         self._log_handle = None
 
@@ -354,7 +388,7 @@ class ALIAProcessManager:
         self._log_handle = self._open_log_safely()
 
         try:
-            self.process = subprocess.Popen(
+            self.process, self._job = _start_tied_to_nova(
                 self._command(self.app_script),
                 cwd=str(self.paths.alia_root),
                 env=env,
@@ -396,8 +430,26 @@ class ALIAProcessManager:
             finally:
                 self._log_handle = None
 
+    @property
+    def running(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def _close_job(self) -> None:
+        """End whatever ALIA started that is still running."""
+        job, self._job = self._job, None
+        if job is not None:
+            from ..orchestration.sandbox import _api
+            _api()["CloseHandle"](job)
+
+    def _wait_for_port(self) -> None:
+        deadline = time.monotonic() + self.shutdown_timeout
+        while not self._port_available():
+            if time.monotonic() > deadline:
+                raise ALIAProcessError("ALIA is still running after it was stopped.")
+            time.sleep(0.1)
+
     def stop(self) -> None:
-        """Stop only the child process managed by this instance."""
+        """Stop the process this instance started, and wait until its port is free."""
         process = self.process
 
         try:
@@ -412,7 +464,10 @@ class ALIAProcessManager:
 
             self.process = None
         finally:
+            self._close_job()
             self._close_log()
+        if process is not None:
+            self._wait_for_port()
 
     def __enter__(self):
         self.start()
