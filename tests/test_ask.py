@@ -12,6 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import spaces
 from nova_intelligence.providers import (
     ChatProvider, ProviderConnectionError, ProviderError,
     ProviderTimeoutError)
@@ -60,6 +61,10 @@ class AskBase(unittest.TestCase):
         pause = patch.object(nova.time, "sleep")
         self.pause = pause.start()
         self.addCleanup(pause.stop)
+        # Not the spaces of whoever runs the tests.
+        listed = patch.object(spaces, "FILE", os.path.join(self.data, "no-spaces.json"))
+        listed.start()
+        self.addCleanup(listed.stop)
 
     def run_nova(self, *args, replies=(), provider=None):
         """Return the exit code. Running out of replies is an error in the test."""
@@ -75,7 +80,7 @@ class AskBase(unittest.TestCase):
         self.provider = provider or Scripted(CODE)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = nova.main([*args, "--data", self.data], ask, self.provider)
+            code = nova.main([*args, *(["--data", self.data] if self.data else [])], ask, self.provider)
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 

@@ -173,6 +173,30 @@ NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do
 
 [docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
+### Keep personal and commercial work apart
+```bash
+python -m nova_intelligence "Summarise this contract" --read C:\Work\contract.md --space commercial
+```
+
+Without this, NOVA has one set of records and notes per `--data` folder, and may look in any folder you name. To give each side its own, list them in `.nova\spaces.json` in your user folder:
+
+```json
+{
+  "personal": {"data": "C:\\NOVA\\personal", "folders": ["C:\\Users\\you\\Documents"]},
+  "commercial": {"data": "C:\\NOVA\\commercial", "folders": ["C:\\Work"]}
+}
+```
+
+Create the `data` folders yourself. They start empty, so NOVA begins each one with no notes or records. From then on:
+
+- **`--space NAME` uses only that space**: its task log, memory, router, program list and backups, and files in its folders. It replaces `--data`. A file or folder outside its own folders is refused.
+- **A command without `--space` can't use either one.**
+- **The two may not share a folder**, and links and short names are followed to the real folder first. If the file has a mistake, NOVA runs nothing until you correct it. NOVA never writes to it.
+- **A backup belongs to its space**, and can only be restored there. On a new computer, write `spaces.json` first, don't create the `data` folder, then use `--restore BACKUP --space NAME`.
+- **ALIA is the personal assistant**, so `--alia` is refused with `--space commercial`.
+
+This guards against mistakes and against text that tries to mislead the model. It is not a wall between people: whoever uses your Windows account can open both. These still reach beyond a space: an MCP program you approve with `--use`, a Git project whose own settings point elsewhere, and the separate `key_check` and `cie` commands, which take any folder you give them. For a stronger wall, use a second Windows account.
+
 ### Check NOVA's records
 ```bash
 python -m nova_intelligence --verify --data FOLDER

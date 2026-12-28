@@ -42,6 +42,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
+| Personal and commercial work mix | Once you list the two spaces, `--space` uses one alone, and commands without it use neither. Backups stay in their space | `test_spaces` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
 | New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test | `test_attacks.TestCode` |
@@ -54,12 +55,12 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 - **A program you approve with `--use`** is not contained.
 - **Hostile code inside ALIA** is not contained.
 - **Unusual secrets.** NOVA recognises common shapes of keys, not every one.
+- **Reaching across spaces on purpose.** They share one Windows account. A program you approve with `--use`, a Git project whose settings point elsewhere, and the `key_check` and `cie` commands are not held to one space.
 - **Someone at your unlocked computer.** NOVA's notes, `nova_memory.db` and backups are not encrypted.
 - **Unknown faults** in Windows, Python, Git or Ollama.
 
-## Still to do in Milestone 5
+## Still to do
 
-- Personal and commercial data kept apart
 - Sign-in, when the dashboard arrives in Milestone 6
 
 ## Keeping it true

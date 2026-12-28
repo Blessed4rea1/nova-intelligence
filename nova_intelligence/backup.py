@@ -22,6 +22,7 @@ from .cie.audit_log import AuditLog
 from .cie.integrity import IntegrityError, anchor_path_for, preflight
 from .cie.store import ExistingStore, ReadOnlyStore
 from .orchestration.changes import CHANGE_ID
+from .spaces import NAMES
 
 LOGS = (records.TASKS, *(file for _, file in records.CIE_LOGS))
 SETTINGS = ("nova_programs.json", records.REVIEWED)
@@ -123,8 +124,9 @@ def _checked(folder):
     return [name for name, _, text in checks if text is not None]
 
 
-def back_up(data, to):
-    """Make a backup in a new folder inside ``to``. Return ``(its path, what it holds)``."""
+def back_up(data, to, space=None):
+    """Make a backup in a new folder inside ``to``. Return ``(its path, what it holds)``.
+    space: the one the data belongs to, if any. It can be restored only there."""
     if not os.path.isdir(to):
         raise BackupProblem("{} is not a folder".format(to))
     held = _checked(data)
@@ -146,9 +148,9 @@ def back_up(data, to):
                 full = os.path.join(folder, name)
                 files[os.path.relpath(full, staged).replace(os.sep, "/")] = _digest(_read(full))
         del files[".gitignore"]
-        _write(staged, LIST, json.dumps({"made": int(time.time()), "files": files},
+        _write(staged, LIST, json.dumps({"made": int(time.time()), "space": space, "files": files},
                                         indent=1, sort_keys=True).encode("ascii"))
-        drill(staged, held)
+        drill(staged, held, space)
     return path, held
 
 
@@ -156,11 +158,11 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def drill(backup, held):
+def drill(backup, held, space):
     """Put the backup back into a throwaway folder, and see that NOVA could go on from it."""
     with tempfile.TemporaryDirectory(prefix="nova-drill-") as top:
         data = os.path.join(top, "data")
-        _made, found = restore(backup, data)
+        _made, found = restore(backup, data, space)
         if found != held:
             raise BackupProblem("the restore drill found other records than were copied")
         for name in LOGS:
@@ -175,14 +177,14 @@ def drill(backup, held):
 
 
 def _listed(backup):
-    """Return ``(when it was made, {name: fingerprint})``."""
+    """Return ``(when it was made, its space, {name: fingerprint})``."""
     try:
         found = json.loads(_read(os.path.join(backup, LIST)).decode("ascii"))
-        made, files = found["made"], found["files"]
-        if type(made) is int and files and all(
+        made, space, files = found["made"], found.get("space"), found["files"]
+        if type(made) is int and space in (None, *NAMES) and files and all(
                 NAME.fullmatch(name) and isinstance(digest, str)
                 for name, digest in files.items()):
-            return made, files
+            return made, space, files
     except OSError:
         raise BackupProblem("{} is not a finished NOVA backup".format(backup))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -190,12 +192,15 @@ def _listed(backup):
     raise BackupProblem("the backup's {} is damaged".format(LIST))
 
 
-def restore(backup, data):
+def restore(backup, data, space=None):
     """Put a backup into the new folder ``data``. Return ``(when it was made, what it holds)``."""
     if os.path.lexists(data):
         raise BackupProblem("{} already exists. Give --data the name of a new folder, so that "
                             "nothing is overwritten".format(os.path.abspath(data)))
-    made, files = _listed(backup)
+    made, belongs, files = _listed(backup)
+    if belongs != space:
+        raise BackupProblem("this backup belongs to {}, so it can only be restored there".format(
+            "the {} space".format(belongs) if belongs else "no space"))
     with _new_folder(data) as staged:
         for name, digest in sorted(files.items()):
             try:

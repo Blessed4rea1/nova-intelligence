@@ -206,12 +206,12 @@ class TestBackup(AskBase):
         self.fill()
         real, real_audit = backup.restore, backup.AuditLog.audit
 
-        def loses_a_record(source, data):
-            made, held = real(source, data)
+        def loses_a_record(*args):
+            made, held = real(*args)
             return made, held[1:]
 
-        def damages(source, data):
-            found = real(source, data)
+        def damages(source, data, space):
+            found = real(source, data, space)
             (Path(data) / "nova_cie.db.audit-head").write_text("{}")
             return found
 
