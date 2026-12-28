@@ -8,6 +8,7 @@ python -m nova_intelligence --memories | --forget NUMBER
 python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
 python -m nova_intelligence --do "a job of several steps"
 python -m nova_intelligence --status | --verify
+python -m nova_intelligence --backup FOLDER | --restore BACKUP --data NEW_FOLDER
 python -m nova_intelligence --alia PATH_TO_ALIA "your question"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
@@ -37,6 +38,9 @@ its tools. With --use, the model picks one of them and NOVA uses it. Each asks y
 With --do, NOVA suggests up to five steps and runs them only once you accept the whole list,
 or type your own. They only look and write answers, and opening a file or page still asks.
 
+With --backup, NOVA copies its own data to a new folder and proves that the copy can be
+restored. --restore puts one into a new folder. Neither changes or overwrites anything.
+
 With --alia, NOVA starts the sandbox copy of ALIA, asks for its password, and passes on
 your questions until you press Enter alone. Then it logs out and stops ALIA.
 """
@@ -53,7 +57,7 @@ import unicodedata
 import uuid
 from collections import Counter
 
-from nova_intelligence import records
+from nova_intelligence import backup, records
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -763,13 +767,43 @@ def verify_records(args):
     return 0
 
 
+def make_backup(args):
+    if args.request is not None:
+        raise Problem("--backup takes no request")
+    path, held = backup.back_up(args.data, args.backup)
+    print("Backed up: {}.".format(", ".join(held)))
+    print("Drill passed: a throwaway copy was restored, checked and written to, then deleted.")
+    print("The backup is in {}".format(printable(path)))
+    print("It is not encrypted, and it can hold your notes and earlier versions of your files.")
+    if os.stat(path).st_dev == os.stat(args.data).st_dev:
+        print("It is on the same drive as NOVA's data. Copy it to another one, in case this "
+              "drive fails.")
+    return 0
+
+
+def restore_backup(args):
+    if args.request is not None:
+        raise Problem("--restore takes no request")
+    made, held = backup.restore(args.restore, args.data)
+    print("Restored and checked: {}.".format(", ".join(held)))
+    print("This is NOVA's data as it was on {}. Anything newer is not in it.".format(
+        time.strftime("%Y-%m-%d at %H:%M", time.localtime(made))))
+    print("To use it, add this to your commands: --data \"{}\"".format(
+        printable(os.path.abspath(args.data))))
+    return 0
+
+
 def handle(args, ask, provider):
+    if args.restore is not None:  # the one command whose folder must not exist yet
+        return restore_backup(args)
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
     if args.status:
         return status(args, provider)
     if args.verify:
         return verify_records(args)
+    if args.backup is not None:
+        return make_backup(args)
     if args.alia is not None:
         return ask_alia(args, ask, provider)
     if args.read is not None:
@@ -862,6 +896,11 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--verify", action="store_true",
                        help="check every record NOVA keeps and list what it did. Changes "
                             "nothing")
+    files.add_argument("--backup", metavar="FOLDER",
+                       help="copy NOVA's own data into a new folder inside this one, and prove "
+                            "that the copy can be restored")
+    files.add_argument("--restore", metavar="BACKUP",
+                       help="put a backup into the new folder named with --data")
     files.add_argument("--alia", metavar="FOLDER",
                        help="ask the sandbox copy of ALIA, given your ALIA project folder. You "
                             "type its password at a hidden prompt")
