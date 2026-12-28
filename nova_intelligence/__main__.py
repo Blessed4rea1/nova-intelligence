@@ -64,7 +64,7 @@ import unicodedata
 import uuid
 from collections import Counter
 
-from nova_intelligence import backup, records, spaces
+from nova_intelligence import backup, command_log, records, spaces
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -858,25 +858,37 @@ def restore_backup(args):
     return 0
 
 
+# What the record of a refused command calls it. Any other is "ask".
+COMMANDS = ("status", "verify", "backup", "restore", "alia", "read", "edit", "undo", "defend",
+            "test", "operate", "web", "remember", "memories", "forget", "recall", "connect",
+            "use", "do")
+
+
 def handle(args, ask, provider):
     if args.defend is not None:  # the folder you name is the only one it may look in
         if args.folder:
             raise Problem("--defend names its folder itself, so leave out --folder")
         args.folder = [args.defend]
-    spaces.choose(args, uses_folders=args.operate or args.do or any(
-        given is not None for given in (args.read, args.edit, args.undo, args.test)))
+    try:
+        spaces.choose(args, uses_folders=args.operate or args.do or any(
+            given is not None for given in (args.read, args.edit, args.undo, args.test)))
+    except (spaces.SpaceProblem, ToolRefused):  # or spaces.json can't be read
+        given = [name for name in COMMANDS
+                 if getattr(args, name) is not None and getattr(args, name) is not False]
+        command_log.refused((given or ["ask"])[0], args.space)
+        raise
     if args.space is not None:
         print("Space: {}".format(args.space))
     if args.restore is not None:  # the one command whose folder must not exist yet
-        return restore_backup(args)
+        return command_log.recorded("restore", args.space, lambda: restore_backup(args))
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
     if args.status:
         return status(args, provider)
     if args.verify:
-        return verify_records(args)
+        return command_log.recorded("verify", args.space, lambda: verify_records(args))
     if args.backup is not None:
-        return make_backup(args)
+        return command_log.recorded("backup", args.space, lambda: make_backup(args))
     if args.alia is not None:
         return ask_alia(args, ask, provider)
     if args.read is not None:

@@ -25,6 +25,7 @@ import sys
 import time
 from dataclasses import dataclass
 
+from nova_intelligence.cie.integrity import IntegrityError
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog, ToolRefused
 from nova_intelligence.orchestration.llm_agent import UnusableAnswer
 from nova_intelligence.orchestration.programs import for_model, only_asked, problem
@@ -34,6 +35,7 @@ from nova_intelligence.orchestration.specialists import (ConnectorAgent, MemoryK
                                                         code_blocks, read_plan,
                                                         verdict_of)
 from nova_intelligence.orchestration.task_critic import QUOTED, check_quote
+from nova_intelligence.orchestration.task_log import TaskLogUnavailable
 from nova_intelligence.providers import (DailyLimit, GroqProvider, OllamaProvider,
                                          ProviderError, ProviderRouter)
 from nova_intelligence.runtime import NovaRuntime
@@ -639,13 +641,15 @@ class Stopped(RuntimeError):
     """The questions could not all be asked."""
 
 
-def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0):
-    """Ask every question once and return one row for each. pause: seconds between them."""
-    router = ProviderRouter({"model": provider}, "model")
+def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
+            name="model", log_path=":memory:"):
+    """Ask every question once and return one row for each. pause: seconds between them.
+    name: what the task log calls the provider. The log is kept only if it has a path."""
+    router = ProviderRouter({name: provider}, name)
     permissions = {"agent:" + q.agent for q in questions} | router.required_permissions_for()
     authority = ContextAuthority({"quality": permissions})
     rows = []
-    with TaskLog(":memory:") as log:
+    with TaskLog(log_path) as log:
         runtime = NovaRuntime(router, authority=authority, task_log=log)
         for q in questions:
             if rows:
@@ -734,8 +738,10 @@ def main(argv=None):
     print("model {}, question set {}, {} questions".format(
         model, question_set_id(), len(questions)), flush=True)
     try:
-        rows = ask_all(provider, questions, report, GROQ_PAUSE if cloud else 0.0)
-    except Stopped as exc:
+        # What leaves this computer is recorded, next to the count of what was used.
+        rows = ask_all(provider, questions, report, *(
+            (GROQ_PAUSE, "groq", "nova_tasks.db") if cloud else ()))
+    except (Stopped, TaskLogUnavailable, IntegrityError) as exc:
         problem = getattr(provider, "problem", None)
         print("Stopped: {}{}. This is not a result.".format(
             exc, " ({})".format(problem) if problem else ""), file=sys.stderr)

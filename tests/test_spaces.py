@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 from nova_intelligence import __main__ as nova
 from nova_intelligence import spaces
@@ -17,14 +18,23 @@ from tests.test_ask import CODE, DEBUG, AskBase, Local
 WORD = {"personal": "marmalade", "commercial": "turbine"}
 OTHER = {"personal": "commercial", "commercial": "personal"}
 CHANGE = "20260101-120000-abcdef"
+WEAK = "import requests\nrequests.get('https://shop.example/', verify=False)\n"
 EVENTS = ("open", "os.listdir", "os.scandir", "sqlite3.connect", "os.mkdir", "os.rename",
           "os.remove", "shutil.rmtree")
 seen = None  # a list while someone is watching
 
 
+def plain(path):
+    """A path as text. SQLite is given bytes, and sometimes an address."""
+    path = os.fsdecode(path) if isinstance(path, (bytes, os.PathLike)) else str(path)
+    if path.startswith("file:"):
+        path = unquote(path[5:].split("?")[0]).lstrip("/")
+    return path.replace("/", os.sep)
+
+
 def watch(event, args):
     if seen is not None and event in EVENTS:
-        seen.extend(str(a) for a in args[:2 if event == "os.rename" else 1])
+        seen.extend(map(plain, args[:2 if event == "os.rename" else 1]))
 
 
 sys.addaudithook(watch)  # it can't be removed, so it does nothing unless seen is a list
@@ -37,10 +47,7 @@ class SpaceBase(AskBase):
         top = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, top, True)
         self.top = Path(os.path.realpath(top))
-        self.file = self.top / "spaces.json"
-        patch = mock.patch.object(spaces, "FILE", str(self.file))
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.file = Path(self.home) / "spaces.json"
         self.plain, self.data = self.data, None
         self.set_up({name: {"data": str(self.top / name / "nova"),
                             "folders": [str(self.top / name / "files")]} for name in WORD})
@@ -77,8 +84,10 @@ class SpaceBase(AskBase):
         self.assertEqual(self.nova(*args), 2, self.out)
         self.assertIn(says, self.err)
         self.assertEqual((self.prompts, self.provider.sent, self.out), ([], [], ""))
-        self.assertEqual([p for p in self.touched if p != str(self.file)], [])
+        # Only the list of spaces, and the log of commands beside it.
+        self.assertEqual([p for p in self.touched if not p.startswith(self.home)], [])
         self.assertEqual(self.files(self.top), before)
+        self.assertEqual(self.commands()[-1][1], "SPACE_REFUSED")
 
 
 class TestApart(SpaceBase):
@@ -91,6 +100,7 @@ class TestApart(SpaceBase):
                                                       self.doc(name).read_bytes())
             (data / "nova_programs.json").write_text(json.dumps(
                 {"mcpServers": {WORD[name]: {"command": sys.executable}}}))
+            (self.top / name / "files" / (WORD[name] + ".py")).write_text(WEAK)
         for name in WORD:
             other, mine = OTHER[name], WORD[name]
             theirs = self.top / other
@@ -108,6 +118,7 @@ class TestApart(SpaceBase):
                     ("status", ["--status"], (), None),
                     ("verify", ["--verify"], (), None),
                     ("undo", ["--undo"], (), None),
+                    ("defend", ["--defend", str(self.top / name / "files")], (), None),
                     ("forget", ["--forget", "1"], (), None)):
                 with self.subTest(name, command=label):
                     self.assertLess(self.nova(*args, *space, replies=replies, provider=provider),
@@ -118,7 +129,9 @@ class TestApart(SpaceBase):
                     self.assertEqual([p for p in self.touched if str(theirs) in p], [])
                     out[label] = said
             self.assertEqual(self.files(theirs), before)
-            for label in ("notes", "recall", "read", "file", "programs"):  # it did use its own
+            self.assertNotIn("verify=False",
+                             (self.top / name / "files" / (mine + ".py")).read_text())
+            for label in ("notes", "recall", "read", "file", "programs", "defend"):  # it did use its own
                 self.assertIn(mine, out[label], label)
             self.assertEqual(self.doc(name).read_bytes(), b"before")
             self.assertEqual(Memories(str(self.top / name / "nova" / "nova_memory.db")).all(), [])
@@ -132,6 +145,9 @@ class TestApart(SpaceBase):
             self.refused("is not in a folder of the {} space".format(name),
                          "hi", "--read", theirs, "--folder", os.path.dirname(theirs),
                          "--space", name)
+            for folder in (os.path.dirname(theirs), str(self.top)):
+                self.refused("is not in a folder of the {} space".format(name),
+                             "--defend", folder, "--space", name)
             for option in ("--read", "--edit"):
                 self.assertEqual(self.nova("hi", option, theirs, "--space", name), 1, self.err)
                 self.assertIn("not in a folder NOVA may read", self.out)
@@ -156,6 +172,15 @@ class TestApart(SpaceBase):
         import _winapi
         _winapi.CreateJunction(str(self.top / "personal" / "files"), str(link))
         try:
+            self.refused("not in a folder", "--defend", str(link), "--space", "commercial")
+            # The link is in a folder it may look in, but leads out of it.
+            (self.top / "personal" / "files" / "app.py").write_text(WEAK)
+            self.assertEqual(self.nova("--defend", str(link.parent), "--space", "commercial"), 0,
+                             self.err)
+            self.assertIn("Checked 1 files", self.out)
+            for path in (str(self.top / "personal"), str(link)):  # not even the names
+                self.assertEqual([p for p in self.touched if path in p], [])
+                self.assertNotIn(path, self.out)
             self.refused("not in a folder", "hi", "--file", str(link / "note.txt"),
                          "--space", "commercial")
             self.refused("not in a folder", "hi", "--read", str(link / "note.txt"), "--folder",
@@ -177,11 +202,13 @@ class TestApart(SpaceBase):
                                                              files],
                          ["--backup", files, "--data", self.plain],
                          ["--restore", files, "--data", str(self.top / "new")],
-                         ["hi", "--alia", files],
+                         ["hi", "--alia", files], ["--defend", files],
+                         ["--defend", files.upper()],
                          ["hi", "--read", doc, "--folder", self.plain, "--folder", files]):
                 with self.subTest(args=args):
                     self.refused(belongs, *args)
             self.refused("holds a folder of", "hi", "--read", doc, "--folder", str(self.top))
+            self.refused("holds a folder of", "--defend", str(self.top))
 
     def test_the_current_folder_counts(self):
         start = os.getcwd()

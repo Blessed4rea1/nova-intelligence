@@ -10,6 +10,7 @@ from nova_intelligence.providers import (
     ProviderTimeoutError,
     validate_messages,
 )
+from nova_intelligence.providers.router import CLOUD_PERMISSION
 
 from .agent import Agent
 from .contracts import ExecutionContext, ExecutionResult, Task
@@ -48,6 +49,17 @@ class LLMAgent(Agent):
     def read_answer(self, response):
         """Return extra output taken from the answer. Raise UnusableAnswer to refuse it."""
         return {}
+
+    def destination(self, task):
+        """Return ``(provider, whether it is a cloud one)`` for the task log, or None if
+        no such provider exists, so nothing can be sent."""
+        provider = task.input.get("provider")
+        try:
+            needs = self.router.required_permissions_for(provider)
+        except (ProviderConfigurationError, TypeError):
+            return None
+        return (self.router.default_provider if provider is None else provider,
+                CLOUD_PERMISSION in needs)
 
     def execute(self, task, context):
         if not isinstance(task, Task):

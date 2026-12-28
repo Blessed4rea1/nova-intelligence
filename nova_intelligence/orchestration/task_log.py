@@ -1,8 +1,8 @@
 """Tamper-evident record of every task the orchestrator handles.
 
 Uses the same hash chain and external anchor as CIE, in a database of its own.
-It records who asked, which agent, permissions, sizes, timing, result codes and
-Critic's label.
+It records who asked, which agent, which model provider and whether that is a cloud
+one, permissions, sizes, timing, result codes and Critic's label.
 It never records task input, output, metadata or error messages.
 
 Task ids, request ids, unknown agent names and error codes are free text chosen
@@ -139,8 +139,8 @@ class TaskLog:
         return found
 
     def recent(self, agents, limit):
-        """The newest finished runs of these agents, newest first, as
-        ``(agent, error_code, seconds)``. error_code is None for a success."""
+        """The newest finished runs of these agents on this computer's model, newest first,
+        as ``(agent, error_code, seconds)``. error_code is None for a success."""
         with self._mutex:
             if self._store is None:
                 raise TaskLogUnavailable("the task log is closed")
@@ -151,7 +151,8 @@ class TaskLog:
             entry = json.loads(row["payload"])
             if row["action"] == FINISHED:
                 finished[entry["run"]] = entry
-            elif entry["agent"] in agents and entry["run"] in finished:
+            elif (entry["agent"] in agents and entry["run"] in finished
+                  and not entry.get("cloud")):
                 end = finished[entry["run"]]
                 found.append((entry["agent"], end["error_code"], end["duration_ms"] / 1000))
                 if len(found) == limit:
@@ -178,13 +179,17 @@ class TaskLog:
             "input_bytes": _size(task.input),
         }
 
-    def started(self, task, context, verified, time_limit, link=None):
+    def started(self, task, context, verified, time_limit, link=None, destination=None):
         """Record a task that is about to run. Returns the id of this run.
 
         link: for a workflow's step, its number and the workflow's own run id.
+        destination: for a model, its provider's name and whether that is a cloud one.
+        It is written before anything is sent, so the result says if it got that far.
         """
         run = uuid.uuid4().hex  # task ids are chosen by callers and can repeat
         self._write(STARTED, {"run": run, "time_limit_s": time_limit, **(link or {}),
+                              **({"provider": _identifier(destination[0]),
+                                  "cloud": destination[1]} if destination else {}),
                               **self._describe(task, context, verified)})
         return run
 
