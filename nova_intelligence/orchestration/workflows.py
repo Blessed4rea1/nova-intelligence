@@ -181,6 +181,30 @@ class UndoEdit(Workflow):
         return dict((yield "tool:undo_change", {"change": task_input["change"]}))
 
 
+class FindWeaknesses(Workflow):
+    """Checks the chosen project for weaknesses, once a person has approved it."""
+
+    NAME = "find-weaknesses"
+    AGENTS = ("tool:check_project",)
+
+    def steps(self, task_input):
+        if task_input:
+            raise ValueError("takes no input")
+        return dict((yield "tool:check_project", {}))
+
+
+class FixOneWeakness(Workflow):
+    """Fixes one kind of weakness in one file, once a person has approved the exact change."""
+
+    NAME = "fix-weakness"
+    AGENTS = ("tool:fix_weakness",)
+
+    def steps(self, task_input):
+        if set(task_input) != {"path", "rule", "sha256"}:
+            raise ValueError("needs exactly a path, a rule and a fingerprint")
+        return dict((yield "tool:fix_weakness", dict(task_input)))
+
+
 class TestCode(Workflow):
     """Reads one Python file, has the model write tests for it, and runs them in the sandbox.
 
@@ -350,4 +374,4 @@ class UseProgram(ReadDocument):
 
 WORKFLOWS = (ReviewedCode, ReadDocument, EditDocument, UndoEdit, TestCode, Operate, ReadPage,
              Remember, ListMemories, Forget, Recall, ConnectProgram, UseProgram,
-             OpenFile, OpenPage)
+             OpenFile, OpenPage, FindWeaknesses, FixOneWeakness)

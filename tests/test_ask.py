@@ -152,7 +152,8 @@ class AskTests(AskBase):
                           "agent:memory-keeper",  # for --remember, --recall and --forget
                           "tool:inspect_program", "tool:accept_program",  # for --connect
                           "tool:reviewed_tools", "tool:call_program", "agent:connector",
-                          "agent:planner"})  # for --do
+                          "agent:planner",  # for --do
+                          "tool:check_project", "tool:fix_weakness"})
 
     # --- what is sent and kept ------------------------------------------------
 

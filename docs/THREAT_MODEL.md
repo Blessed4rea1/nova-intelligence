@@ -37,6 +37,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A page leads NOVA into your home network | Private addresses are refused, and the address that was checked is the one used | `test_web` |
 | A file leads outside the folders you chose, or to a password | Real paths, no links, chosen folders only, and refused names and contents | `test_files`, `test_changes` |
 | A program changes its tools after you accepted them | It is refused until you look again | `test_programs` |
+| `--defend` looks at or attacks something it shouldn't | It reads only the one folder you name, which you approve, and never runs or contacts anything. Each fix is an exact change you approve, and it won't change NOVA's own code | `test_defence`, `test_attacks.TestPermissions` |
 | Private text reaches a cloud model | The command has no cloud model. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys. `quality --provider groq` sends only its fixed questions | `test_groq`, `test_guardian_critic`, `test_provider_router`, `test_status` |
 | A cloud model costs more than you meant | Groq can't be used without a daily limit, counted before each request is sent. Deleting the count resets it, and NVIDIA has no limit yet | `test_groq` |
 | Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_task_log` |
