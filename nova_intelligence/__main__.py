@@ -41,6 +41,9 @@ or type your own. They only look and write answers, and opening a file or page s
 With --backup, NOVA copies its own data to a new folder and proves that the copy can be
 restored. --restore puts one into a new folder. Neither changes or overwrites anything.
 
+With --space personal or --space commercial, a command uses only that space's own data and
+folders. You set them up in a file, and then no command without --space can use either.
+
 With --alia, NOVA starts the sandbox copy of ALIA, asks for its password, and passes on
 your questions until you press Enter alone. Then it logs out and stops ALIA.
 """
@@ -57,7 +60,7 @@ import unicodedata
 import uuid
 from collections import Counter
 
-from nova_intelligence import backup, records
+from nova_intelligence import backup, records, spaces
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -770,7 +773,7 @@ def verify_records(args):
 def make_backup(args):
     if args.request is not None:
         raise Problem("--backup takes no request")
-    path, held = backup.back_up(args.data, args.backup)
+    path, held = backup.back_up(args.data, args.backup, args.space)
     print("Backed up: {}.".format(", ".join(held)))
     print("Drill passed: a throwaway copy was restored, checked and written to, then deleted.")
     print("The backup is in {}".format(printable(path)))
@@ -784,16 +787,21 @@ def make_backup(args):
 def restore_backup(args):
     if args.request is not None:
         raise Problem("--restore takes no request")
-    made, held = backup.restore(args.restore, args.data)
+    made, held = backup.restore(args.restore, args.data, args.space)
     print("Restored and checked: {}.".format(", ".join(held)))
     print("This is NOVA's data as it was on {}. Anything newer is not in it.".format(
         time.strftime("%Y-%m-%d at %H:%M", time.localtime(made))))
-    print("To use it, add this to your commands: --data \"{}\"".format(
-        printable(os.path.abspath(args.data))))
+    print("To use it, add this to your commands: " + (
+        "--space " + args.space if args.space else "--data \"{}\"".format(
+            printable(os.path.abspath(args.data)))))
     return 0
 
 
 def handle(args, ask, provider):
+    spaces.choose(args, uses_folders=args.operate or args.do or any(
+        given is not None for given in (args.read, args.edit, args.undo, args.test)))
+    if args.space is not None:
+        print("Space: {}".format(args.space))
     if args.restore is not None:  # the one command whose folder must not exist yet
         return restore_backup(args)
     if not os.path.isdir(args.data):
@@ -909,9 +917,11 @@ def main(argv=None, ask=input, provider=None):
                              "Git project for --operate (default: the current folder). Repeat "
                              "it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
-    parser.add_argument("--data", default=".", metavar="FOLDER",
+    parser.add_argument("--data", metavar="FOLDER",
                         help="where nova_tasks.db, nova_router.db, nova_memory.db and "
-                             "backups are kept")
+                             "backups are kept (default: the current folder)")
+    parser.add_argument("--space", choices=spaces.NAMES,
+                        help="use only this space's own data and folders, instead of --data")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # an old console can't show every character
