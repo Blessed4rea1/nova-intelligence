@@ -6,6 +6,7 @@ python -m nova_intelligence --web ADDRESS "your question"
 python -m nova_intelligence --remember "something about you" | --recall "your question"
 python -m nova_intelligence --memories | --forget NUMBER
 python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
+python -m nova_intelligence --do "a job of several steps"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -30,9 +31,13 @@ With --remember, NOVA saves your exact words if you approve. --recall answers fr
 
 With --connect, NOVA starts an MCP program you listed in nova_programs.json and shows you
 its tools. With --use, the model picks one of them and NOVA uses it. Each asks you first.
+
+With --do, NOVA suggests up to five steps and runs them only once you accept the whole list,
+or type your own. They only look and write answers, and opening a file or page still asks.
 """
 
 import argparse
+import contextlib
 import os
 import re
 import sqlite3
@@ -47,8 +52,9 @@ from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram
                                              ReadMemories, ReviewedTools, RunCommand,
                                              RunTests, SaveMemory, Task, TaskLog, ToolRefused,
                                              ToolRegistry, UndoChange, ask_at_terminal)
-from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, EditorAgent,
-                                                         TesterAgent)
+from nova_intelligence.orchestration import jobs
+from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, MAX_PLAN_STEPS,
+                                                         EditorAgent, TesterAgent)
 from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument, Forget,
                                                        ListMemories, Operate, ReadDocument,
                                                        ReadPage, Recall, Remember, TestCode,
@@ -66,8 +72,8 @@ AGENTS = {
     "llm": "answers general questions",
 }
 # Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test,
-# --operate, --web, --connect, --use and NOVA's memory, and nothing else: no cloud model,
-# no Planner and no ALIA.
+# --operate, --web, --connect, --use, --do and NOVA's memory, and nothing else: no cloud
+# model and no ALIA.
 USER = "local-user"
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
@@ -76,7 +82,7 @@ POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "l
              "agent:researcher", "tool:fetch_page",
              "tool:save_memory", "tool:read_memories", "tool:forget_memory",
              "agent:memory-keeper", "tool:inspect_program", "tool:accept_program",
-             "tool:reviewed_tools", "tool:call_program", "agent:connector"]}
+             "tool:reviewed_tools", "tool:call_program", "agent:connector", "agent:planner"]}
 NEWEST = "newest"
 ALL = ""
 CONFIRM_TRIES = 3
@@ -208,9 +214,10 @@ def present(result):
     return 0
 
 
-def run_with_tools(args, ask, provider, tools, workflow, task_input, others=()):
-    """Run a workflow whose tools may open files in the chosen folders. others are
-    tools that open none."""
+@contextlib.contextmanager
+def runtime_with(args, ask, provider, tools, others=()):
+    """A runtime and its authority. tools may open files in the chosen folders. others
+    are tools that open none."""
     registry = ToolRegistry()
     try:
         for tool, extra in tools:
@@ -225,6 +232,11 @@ def run_with_tools(args, ask, provider, tools, workflow, task_input, others=()):
         runtime = NovaRuntime(ProviderRouter({"ollama": provider}), authority=authority,
                               task_log=log, tools=registry,
                               ask=lambda request: ask_at_terminal(request, ask))
+        yield runtime, authority
+
+
+def run_with_tools(args, ask, provider, tools, workflow, task_input, others=()):
+    with runtime_with(args, ask, provider, tools, others) as (runtime, authority):
         return runtime.execute(Task(workflow.NAME + "-" + uuid.uuid4().hex[:12],
                                     workflow.NAME, task_input, {}), authority.issue(USER))
 
@@ -463,6 +475,144 @@ def use(args, ask, provider):
     return 0
 
 
+def show_plan(plan):
+    print("\nThe steps. Nothing has run yet.")
+    for number, step in enumerate(plan, 1):
+        print("  {}. {}: {}{}".format(
+            number, step.helper, printable(step.job),
+            " (uses {})".format(", ".join(map(str, step.uses))) if step.uses else ""))
+
+
+def type_plan(ask):
+    """The user's own steps, or None if they type none."""
+    print("\nType one step on each line, such as \"writer: shorten it\". Enter alone ends the "
+          "list.\nNOVA passes on what each step needs, and shows it. To choose yourself, end a "
+          "step with\n(uses 1, 2).")
+    for name, about in jobs.HELPERS.items():
+        print("  {:<9} {}".format(name, about))
+    steps = []
+    while len(steps) < MAX_PLAN_STEPS:
+        line = ask("Step {}: ".format(len(steps) + 1))
+        if not line.strip():
+            break
+        try:
+            step = jobs.read_step(line)
+            jobs.make_plan(steps + [step], finished=False)
+        except jobs.PlanProblem as exc:
+            print("That can't be used: {}.".format(exc))
+            continue
+        steps.append(step)
+    return jobs.make_plan(steps) if steps else None
+
+
+def suggest_plan(args, ask, provider, request):
+    """The model's plan for a request, or None if it can't be used."""
+    print("Planning...", flush=True)
+    opened = jobs.sources_in(request)
+    with runtime_with(args, ask, provider, []) as (runtime, authority):
+        result = run_task(runtime, authority, Task(
+            "plan-" + uuid.uuid4().hex[:12], "planner", {"request": jobs.short_names(request)}, {}))
+    if not result.success:
+        if not result.error_code.startswith("PLAN_"):
+            raise Problem("no plan was made. {} {}".format(
+                result.error_message, HINTS.get(result.error_code, "")).strip())
+        print("The model's plan can't be used: {}.".format(result.error_message))
+        return None
+    steps = [(s["agent"], s["job"], None) for s in result.output["steps"]
+             if not (opened and jobs.only_opens(s["job"]))]
+    if len(steps) == 1:  # the user's own words: the model may shorten them to "fix it"
+        steps = [(steps[0][0], " ".join(jobs.short_names(request).split()), None)]
+    try:
+        plan = jobs.make_plan([(kind, value, None) for kind, value in opened] + steps)
+    except jobs.PlanProblem as exc:
+        print("The model's plan can't be used: {}.".format(exc))
+        return None
+    words = jobs.not_possible(request)
+    if words:
+        print("Your job mentions: {}. These steps only look and write answers, so NOVA won't "
+              "send, save, change or run anything.".format(", ".join(words)))
+    return plan
+
+
+def do_job(args, ask, provider):
+    request = args.request if args.request is not None else ask(
+        "What is the job? (Enter alone to type the steps yourself) ")
+    plan = None
+    try:
+        if request.strip():
+            check_input(request, None)
+            if len(request.encode("utf-8")) > jobs.MAX_JOB_BYTES:
+                raise Problem("the job is over {:,} bytes".format(jobs.MAX_JOB_BYTES))
+            plan = suggest_plan(args, ask, provider, request)
+        plan = accept_plan(plan, ask)
+    except jobs.PlanProblem as exc:
+        raise Problem(str(exc)) from exc
+    if plan is None:
+        print("Cancelled. Nothing was run.")
+        return 1
+    return run_job(args, ask, provider, plan)
+
+
+def accept_plan(plan, ask):
+    """Return the plan the user accepts, which may be their own, or None."""
+    if plan is None:
+        plan = type_plan(ask)
+    for _ in range(CONFIRM_TRIES):
+        if plan is None:
+            return None
+        show_plan(plan)
+        reply = ask("Type y to run these steps, e to type your own, or q to cancel: "
+                    ).strip().lower()
+        if reply in ("y", "yes"):
+            return plan
+        if reply in ("q", "quit"):
+            return None
+        if reply == "e":
+            plan = type_plan(ask)
+        else:
+            print("That is not one of the choices.")
+    return None
+
+
+def run_job(args, ask, provider, plan):
+    kinds = {step.helper for step in plan}
+    job, labels, number = "job-" + uuid.uuid4().hex[:12], {}, 0
+    with runtime_with(args, ask, provider, [(ReadFile, ())] if "read" in kinds else [],
+                      ([FetchPage()] if "web" in kinds else [])
+                      + ([ReadMemories(memories(args))] if "notes" in kinds else [])
+                      ) as (runtime, authority):
+        def execute(agent, task_input):
+            return run_task(runtime, authority, Task(
+                "{}-{}".format(job, number), agent, task_input, {}))
+        try:
+            for number, result, complete in jobs.run_plan(plan, execute):
+                step = plan[number - 1]
+                if result is None:
+                    print("\n--- Step {} of {}: {} ---".format(number, len(plan), step.helper),
+                          flush=True)
+                elif step.helper in jobs.OPENS:
+                    print("Opened {}: {:,} characters.".format(
+                        printable(step.job), len(result.output["text"])))
+                else:
+                    present(result)
+                    labels[number] = result.critic["status"]
+                if not complete and result is not None:
+                    print("It was too long, so the model saw only the parts that share the most "
+                          "words with this step.\nThe answer may miss something.")
+        except jobs.JobStopped as exc:
+            print("\nStopped at step {} of {}: {}.\n{}".format(
+                number, len(plan), printable(str(exc)).rstrip("."),
+                "The answers above are all there is." if labels else "There is no answer."))
+            return 1
+    print("\nThe job is done.")
+    if len(labels) > 1:
+        print("The last answer builds on the ones before it, so read those too.")
+        unchecked = [str(n) for n, label in labels.items() if label == "unchecked"]
+        if unchecked:
+            print("No automatic check applies to step {}.".format(" or ".join(unchecked)))
+    return 0
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
@@ -490,6 +640,8 @@ def handle(args, ask, provider):
         return connect(args, ask, provider)
     if args.use is not None:
         return use(args, ask, provider)
+    if args.do:
+        return do_job(args, ask, provider)
     # Read and check everything before asking, so a confirmed task can start.
     material = None if args.file is None else read_material(args.file)
     request = args.request if args.request is not None else ask("What do you need? ")
@@ -547,9 +699,12 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--use", metavar="PROGRAM",
                        help="have the model pick one of a program's tools. You see the exact "
                             "input first")
+    files.add_argument("--do", action="store_true",
+                       help="do a job of up to five steps. You see and accept them all first")
     parser.add_argument("--folder", action="append",
-                        help="where --read, --edit, --undo and --test may look, or the Git project "
-                             "for --operate (default: the current folder). Repeat it for more")
+                        help="where --read, --do, --edit, --undo and --test may look, or the "
+                             "Git project for --operate (default: the current folder). Repeat "
+                             "it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", default=".", metavar="FOLDER",
                         help="where nova_tasks.db, nova_router.db, nova_memory.db and "

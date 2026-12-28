@@ -38,8 +38,17 @@ class TestPlanner(Base):
                           {"agent": "writer", "job": "explain: it"}])
         self.assertEqual((len(self.model.sent), result.critic["status"]), (1, "unchecked"))
 
+    def test_the_examples_are_real_plans_given_as_earlier_turns(self):
+        self.ask("planner", "1. writer: x", request="Write a poem")
+        system, *turns, last = self.model.sent[0]
+        self.assertEqual([m["role"] for m in turns],
+                         ["user", "assistant"] * len(PlannerAgent.EXAMPLES))
+        shown = {step for turn in turns[1::2] for step, _ in read_plan(turn["content"])}
+        self.assertEqual(shown, set(PLAN_STEPS))
+        self.assertEqual(last, {"role": "user", "content": "Plan this job: Write a poem"})
+
     def test_only_approved_steps_are_allowed(self):
-        for step in ("shell", "planner", "llm", "alia", "Coder", "coders"):
+        for step in ("shell", "planner", "llm", "alia", "reviewed-code", "read", "Coder", "coders"):
             with self.subTest(step):
                 result = self.ask("planner", "1. coder: write it\n2. {}: run it".format(step))
                 self.assertEqual((result.error_code, result.output), ("PLAN_NOT_ALLOWED", None))
@@ -55,8 +64,8 @@ class TestPlanner(Base):
             self.assertEqual(caught.exception.error_code, "PLAN_UNREADABLE")
 
     def test_every_approved_step_exists_and_is_explained_to_the_model(self):
-        available = set(self.runtime.agent_names) | set(self.runtime.workflow_names)
-        self.assertLessEqual(set(PLAN_STEPS), available)
+        # "notes" runs the workflow recall, which needs the tool that reads them.
+        self.assertLessEqual(set(PLAN_STEPS) - {"notes"}, set(self.runtime.agent_names))
         for step in PLAN_STEPS:
             self.assertIn("- {}: ".format(step), PlannerAgent.INSTRUCTIONS)
 

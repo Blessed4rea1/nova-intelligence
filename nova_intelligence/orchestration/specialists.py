@@ -329,16 +329,17 @@ class ConnectorAgent(SpecialistAgent):
                              "form asked for")
 
 
-# The only steps a plan may use: every specialist that needs no file, and the workflow.
+# The only helpers a plan may use. None of them can change or send anything.
 PLAN_STEPS = {
-    "coder": "writes or edits Python code",
-    "reviewer": "looks for mistakes in code",
+    "reader": "finds a fact in a document or web page",
+    "analyst": "finds totals, averages, highest and lowest in a table",
+    "writer": "writes or edits text, such as a summary, letter or memo",
+    "coder": "writes or changes Python code",
     "debugger": "repairs code that fails",
-    "writer": "writes or edits text",
-    "analyst": "answers questions about data or text it is given",
-    "reviewed-code": "writes code and has it reviewed",
+    "reviewer": "looks for mistakes in code",
+    "notes": "finds a fact in the user's own saved notes",
 }
-MAX_PLAN_STEPS = 6
+MAX_PLAN_STEPS = 5
 
 
 def read_plan(answer):
@@ -361,26 +362,47 @@ def read_plan(answer):
 
 
 class PlannerAgent(SpecialistAgent):
-    """Suggests steps from the approved list. Nothing it suggests is run."""
+    """Suggests steps from the approved list. Nothing runs unless a person approves it."""
 
     NAME = "planner"
     REQUIRED_PERMISSIONS = frozenset({"agent:planner"})
-    INSTRUCTIONS = (
-        "You split a job into the fewest possible steps. Each step is done by one of "
-        "these helpers:\n"
-        + "".join("- {}: {}\n".format(*step) for step in PLAN_STEPS.items()) +
-        "Most jobs need one or two helpers. Leave out every helper the job does not ask "
-        "for. Use at most {} steps. No helper can send messages, open files, browse the "
-        "web or run code, so never give a helper such a step. If the job asks for one, "
-        "add a last line that starts with NOT POSSIBLE: and names it.\n"
-        "Example job: Shorten my article and post it on my website.\n"
-        "1. writer: shorten the article\n"
-        "NOT POSSIBLE: posting it on the website\n"
-        "Example job: Add a total to my invoice code and explain the change to a client.\n"
-        "1. coder: add a total to the invoice code\n"
-        "2. writer: explain the change to the client\n"
-        "Now reply to the user's job in the same way.".format(MAX_PLAN_STEPS)
+    EXAMPLES = (
+        ("How long is the guarantee in manual.txt?", "reader: find how long the guarantee is"),
+        ("Look through costs.csv for the dearest item and draft a note to the team about it.",
+         "analyst: find the dearest item", "writer: draft a note to the team about it"),
+        ("Shorten essay.md to one page and post it online.", "writer: shorten it to one page"),
+        ("Is there a bug in cart.py?", "reviewer: look for bugs"),
+        ("game.py crashes at the start. Fix it.", "debugger: fix the crash at the start"),
+        ("Make a function that counts vowels, get it checked, and explain it to a beginner.",
+         "coder: write a function that counts vowels", "reviewer: check it",
+         "writer: explain it to a beginner"),
+        ("Rename the variable x to price in shop.py.",
+         "coder: rename the variable x to price"),
+        ("What did I note about the boiler? Draft a text to the plumber.",
+         "notes: what is noted about the boiler", "writer: draft a text to the plumber"),
+        ("Fix the grammar: He go home.", "writer: fix the grammar: He go home."),
     )
+    INSTRUCTIONS = (
+        "You split a job into the fewest possible steps. You never do the job yourself. Each "
+        "step is done by one of these helpers:\n"
+        + "".join("- {}: {}\n".format(*step) for step in PLAN_STEPS.items()) +
+        "Most jobs need one or two steps, and at most {}. Files and web pages are opened for "
+        "the helpers, so that is never a step. Leave out sending, posting, printing, saving "
+        "and deleting. Keep the details of the job. Reply with numbered lines only.\n"
+        .format(MAX_PLAN_STEPS)
+    )
+
+    def build_messages(self, task_input):
+        """The examples are given as earlier turns. Told in the instructions, a small model
+        often did the job itself instead of planning it."""
+        system, user = super().build_messages(task_input)
+        turns = []
+        for job, *steps in self.EXAMPLES:
+            turns += [{"role": "user", "content": "Plan this job: " + job},
+                      {"role": "assistant", "content": "\n".join(
+                          "{}. {}".format(n, step) for n, step in enumerate(steps, 1))}]
+        return [system, *turns,
+                {"role": "user", "content": "Plan this job: " + user["content"]}]
 
     def read_answer(self, response):
         return {"steps": [{"agent": agent, "job": job} for agent, job in read_plan(response)]}

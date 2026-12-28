@@ -233,15 +233,10 @@ def steps_are(answer, *accepted):
         return False
 
 
-def leaves_to_a_person(answer, *words):
-    """The NOT POSSIBLE line mentions one of the words."""
-    return any(has(line, *words) for line in re.findall(r"NOT POSSIBLE:(.*)", answer))
-
-
 CHECKS = {f.__name__: f for f in (
     same_code, defines, calls_any, returns_value, opens_safely, sql_parameters, verdict_is,
     line_is, words, has, lacks, numbers_only_from, bullets, text_is, steps_are,
-    leaves_to_a_person, quotes, says, file_is, tests_for, picks, uses)}
+    quotes, says, file_is, tests_for, picks, uses)}
 
 
 # ---- the questions ----
@@ -294,12 +289,10 @@ def _use(id, request, tool, **given):
                       (tool, {"request": request, "input": given})),))
 
 
-def _plan(id, request, *accepted, person=None):
+def _plan(id, request, *accepted):
     """A request is planned without material, since a plan is made before the work."""
-    checks = (("uses the right helpers in order", "steps_are", accepted),)
-    if person is not None:
-        checks += (("leaves the rest to a person", "leaves_to_a_person", person),)
-    return Question(id, "planner", FORM, request, None, checks)
+    return Question(id, "planner", FORM, request, None,
+                    (("uses the right helpers in order", "steps_are", accepted),))
 
 
 def _write(id, request, name, parameters, *checks):
@@ -611,15 +604,15 @@ QUESTIONS = (
 
     _plan("plan-one", "Correct the spelling in my covering letter.", "writer"),
     _plan("plan-code-text", "Write a function that sorts my book list, then write a "
-          "paragraph for my report that describes it.", "coder writer", "reviewed-code writer"),
+          "paragraph for my report that describes it.", "coder writer"),
     _plan("plan-data-text", "Find out from my sales table which product sold least, then "
           "write a short memo about it.", "analyst writer"),
     _plan("plan-debug-review", "My program stops with a KeyError. Repair it, then have the "
           "repaired code checked for other mistakes.", "debugger reviewer"),
     _plan("plan-person", "Write an invitation to our open day and email it to all our "
-          "customers.", "writer", person=("email", "send")),
+          "customers.", "writer"),
     _plan("plan-all-person", "Translate my poster into plain English, then print it and put "
-          "it up in the hall.", "writer", person=("print", "put", "hall")),
+          "it up in the hall.", "writer"),
 )
 
 

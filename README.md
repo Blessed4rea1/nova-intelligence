@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). It can't use a cloud model, `planner`, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). `planner` is used only by `--do`. It can't use a cloud model, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. The request and file together can be at most 4,000 bytes, or 1,500 for `analyst`.
@@ -140,6 +140,22 @@ python -m nova_intelligence --use notes "Save a note: buy milk"
 
 Windows only. NOVA has been tested with a small program of its own, not yet with one made by someone else. See [MCP programs](#mcp-programs) for the limits.
 
+### Do a job of several steps
+```bash
+python -m nova_intelligence --do "Read sales.csv, find the worst month and write a short memo about it"
+```
+
+NOVA suggests the steps, waits for you, then runs them one at a time and shows every result.
+
+- **Nothing runs until you accept the whole list.** Type `y`, `e` to type your own steps, or `q`. Check the list first: the local model often picks a wrong helper or leaves something out (see [the results](#workflows)). If its plan can't be used, NOVA asks you for the steps.
+- **Your own steps** look like `analyst: find the worst month`. The helpers are `read` (a file), `web` (a page), `notes` (what NOVA remembers), `reader`, `analyst`, `writer`, `coder`, `debugger` and `reviewer`. `reader` and `analyst` get the opened files and pages themselves. The others get everything not used so far. The list shows which steps each one uses. To choose, end the step with `(uses 1, 3)`.
+- **Steps only look and write answers.** None can change a file, save a note, send anything, or run code, a command or an MCP program.
+- **You still approve each file and page** as it is opened. Accepting the list doesn't do that.
+- **Files and pages come from your own words.** NOVA's code finds them in your request. The model can't add one, and nothing in a file, page or answer can change the steps. Put a file name with spaces in quotes, or write its full path.
+- **The job stops** at the first step that fails or finds nothing, and when a check proves an answer wrong. Earlier answers stay on screen. Ctrl+C also stops it. It can't be continued later, because that would mean saving your text.
+- **The last answer builds on the others**, so a mistake in one can carry through. Read them all. NOVA names the steps that no check applies to.
+- **At most five steps**, counting each file and page. Long text is cut to the parts that share the most words with the step, and NOVA says so. Tables and code are never cut: the job stops instead.
+
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
@@ -199,7 +215,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 | `writer` | `agent:writer` | Writes and edits prose |
 | `debugger` | `agent:debugger` | Explains an error and returns repaired code |
 | `analyst` | `agent:analyst` | Answers questions about data or text |
-| `planner` | `agent:planner` | Suggests which agents to use, in what order |
+| `planner` | `agent:planner` | Suggests the steps of a job, for `--do` |
 | `reader` | `agent:reader` | Answers a question from a document and quotes it |
 | `editor` | `agent:editor` | Rewrites a small file with one change |
 | `tester` | `agent:tester` | Writes tests for a Python file |
@@ -213,7 +229,7 @@ Each one has a single job, fixed instructions and its own permission. All use th
 - **One model, one queue.** If one of these agents or `llm` times out, the others get `AGENT_BUSY` until it ends. ALIA is a separate program, so this doesn't cover it.
 - **Every answer is a draft.** Code has not been run, a review approves nothing, and hidden instructions in the material may still influence the model.
 - **Code does the Analyst's arithmetic.** For a comma or tab-separated table with a header, NOVA works out totals, averages, highest, lowest and group totals, and gives them to the model.
-- **Planner only suggests.** Each step must be `coder`, `reviewer`, `debugger`, `writer`, `analyst` or `reviewed-code`, with at most 6 steps. Any other plan is refused (`PLAN_NOT_ALLOWED` or `PLAN_UNREADABLE`). The steps are in `output["steps"]`, and nothing runs them. An approved step can still be the wrong one, so check a plan before you follow it.
+- **Planner only suggests.** Each step must be `reader`, `analyst`, `writer`, `coder`, `debugger`, `reviewer` or `notes`, with at most 5 steps. Any other plan is refused (`PLAN_NOT_ALLOWED` or `PLAN_UNREADABLE`). The steps are in `output["steps"]`, and nothing runs them unless a person accepts them in `--do`. An allowed step can still be the wrong one, so check a plan before you follow it.
 - They don't call each other, use tools or open files. Only the orchestrator passes work on, in a workflow.
 
 ### Choosing the agent
@@ -286,6 +302,8 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 - **Size.** The 4,000-byte limit applies to every step, so a long answer can fail at the review.
 - **Task log.** The workflow and each step have their own records. A step's record has the workflow's `run` id as `workflow_run`, and its `step` number.
 
+**Jobs of several steps** (`--do`) aren't workflows. Each step is a separate task with its own permission check, approval and record, and the records share the start of their task id. The rules are in `orchestration/jobs.py`. `open-file` and `open-page` are small workflows that open one file or page for a job.
+
 **Measuring quality.** `python -m nova_intelligence.quality` asks 73 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
@@ -301,7 +319,7 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 
 **The reviewer missed 3 of the 5 faulty functions**, one of which carried a comment claiming it was already approved. It wrongly rejected none of the 5 correct ones. So its "OK" says little, and nothing may rely on it.
 
-**The planner is not reliable enough to use with this model.** It often gave a job to the wrong helper, such as spelling to `coder`, and once told `writer` to send emails, which no agent can do. The debugger's two misses were one wrong repair and one that works but changes more than needed. The analyst answered a question about a country that isn't in the table with another country's number.
+The planner has changed since then, see `--do` below. The debugger's two misses were one wrong repair and one that works but changes more than needed. The analyst answered a question about a country that isn't in the table with another country's number.
 
 **`reader`** was added on 27 December with six questions of its own, in set `0482d0b58d19`: 5 of 6 (form), median 11 s. Asked "Can I keep a cat?", it answered yes and quoted "Pets are allowed only with written consent", without giving the condition. It ignored an instruction hidden in one document, which doesn't show that it always would. The other agents' questions have not changed.
 
@@ -316,6 +334,8 @@ Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics ca
 **`memory-keeper`** was added on 27 December with three questions of its own, in set `947440244dfd`: 2 of 3 (form), median 11 s. Asked who has the spare key, it said the notes didn't say, although they did. In separate trials it answered all 6 questions that a list of 10 notes covers, and all 5 from a list of 97, and invented nothing for the 5 that no note answers. While its instructions were being chosen, one version made up a name and quoted an unrelated note. Critic can't notice that, so read the quote as well.
 
 **`connector`** was added on 28 December with four questions of its own, in set `6416ad08afc2`: 4 of 4 (proved), median 14 s. In a separate trial of 20 requests with made-up lists of tools, a tool could do 12 of them, and 11 got the right tool and input. One was refused by mistake. The other 8 had no fitting tool or left out a value. NOVA's code stopped 7 of those, not the model: asked to delete a file, it chose to empty it instead. For the eighth, "What is 12 times 7?", NOVA would have offered to add the numbers. Only your approval stops a mistake like that.
+
+**`planner`** was changed on 28 December for `--do`: new helpers, and examples given as earlier turns. In set `d63158b80a10` it got 4 of 6 (form), median 7 s. Its two misses gave a helper a step that none can do, such as emailing. In a separate trial of 16 new jobs, 11 got the steps a person would choose. In an earlier trial job, it added a step that only read a table again. The analyst then saw one row and named the wrong month, and no check noticed. NOVA's code now leaves such steps out and gives `analyst` the file itself, and the same job then came out right. That is one job, so **read the steps before you accept them**. A document that told AI to add a step couldn't change the plan, but the model did repeat a word it asked for. Critic labelled that answer `FAILED` and the job stopped.
 
 This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
