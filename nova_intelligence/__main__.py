@@ -7,7 +7,7 @@ python -m nova_intelligence --remember "something about you" | --recall "your qu
 python -m nova_intelligence --memories | --forget NUMBER
 python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
 python -m nova_intelligence --do "a job of several steps"
-python -m nova_intelligence --status
+python -m nova_intelligence --status | --verify
 python -m nova_intelligence --alia PATH_TO_ALIA "your question"
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
@@ -53,6 +53,7 @@ import unicodedata
 import uuid
 from collections import Counter
 
+from nova_intelligence import records
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -741,11 +742,34 @@ def status(args, provider):
     return 0 if ready else 1
 
 
+def verify_records(args):
+    """Check everything NOVA recorded in the folder. Changes nothing, uses no model."""
+    if args.request is not None:
+        raise Problem("--verify takes no request")
+    checks, did = records.verify(args.data)
+    for name, ok, text in checks:
+        print("{:8}{}: {}".format("-" if ok and text is None else "OK" if ok else "PROBLEM", name,
+                                  printable(text or "none in this folder")))
+    for line in records.summary(did):
+        print(printable(line))
+    if not all(ok for _, ok, _ in checks):
+        print("Something is wrong. Change nothing, copy the folder first, and compare it with "
+              "an older copy.")
+        return 1
+    if not any(text for _, _, text in checks):
+        print("There is nothing to check here. Name NOVA's folder with --data.")
+        return 1
+    print("Every record NOVA keeps here passed its check.")
+    return 0
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
     if args.status:
         return status(args, provider)
+    if args.verify:
+        return verify_records(args)
     if args.alia is not None:
         return ask_alia(args, ask, provider)
     if args.read is not None:
@@ -835,6 +859,9 @@ def main(argv=None, ask=input, provider=None):
                        help="do a job of up to five steps. You see and accept them all first")
     files.add_argument("--status", action="store_true",
                        help="show whether the local model is ready and how its last tasks went")
+    files.add_argument("--verify", action="store_true",
+                       help="check every record NOVA keeps and list what it did. Changes "
+                            "nothing")
     files.add_argument("--alia", metavar="FOLDER",
                        help="ask the sandbox copy of ALIA, given your ALIA project folder. You "
                             "type its password at a hidden prompt")
