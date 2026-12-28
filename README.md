@@ -189,6 +189,24 @@ This checks every record NOVA keeps in a folder, then lists what it did: how man
 
 It does not cover CIE's performance measurements. Someone who can rewrite both a log and its `.audit-head` file, or who deletes both, can hide it, so keep a copy off this computer.
 
+### Back up NOVA's data
+```bash
+python -m nova_intelligence --backup E:\backups --data FOLDER
+python -m nova_intelligence --restore E:\backups\nova-backup-20261228-153000 --data NEW_FOLDER
+```
+
+`--backup` copies NOVA's data into a new, dated folder inside the one you name. It covers the task log, CIE, the router, memory, earlier versions of changed files, and your MCP program settings. You can run it while NOVA is working.
+
+- **Each backup is tested before it counts.** NOVA restores it into a throwaway folder, checks every record, adds an entry to each log there, then deletes that folder. If anything fails, no backup is kept.
+- **Records that fail `--verify` are not backed up.** Copy that folder by hand, so the evidence stays as it is.
+- **Your data is only read.** A backup never replaces an older one, and you decide when to delete one.
+- **It is not encrypted.** It can hold your notes and earlier versions of your files, so keep it somewhere private. Notes you delete later stay in older backups.
+- **Keep one off this computer.** NOVA tells you if the backup is on the same drive as its data.
+
+`--restore` checks each file's fingerprint, then every record, and puts them in the folder named with `--data`. That folder must not exist yet, so nothing is overwritten. NOVA goes on from the day of the backup, and anything newer is missing. Use the restored folder by giving it as `--data`.
+
+Neither uses a model or asks for a code: you type the command and the folder yourself. ALIA's sandbox is not included, because it can be set up again. The exit code is 0 if it worked and 2 if it did not.
+
 ### Check for keys
 ```bash
 python -m nova_intelligence.key_check

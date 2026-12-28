@@ -20,7 +20,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | An MCP program you listed | **No**, but once you approve it, it can do whatever you can |
 | ALIA | Kept apart by login and settings, not contained |
 
-**The main rule:** a model can only suggest. NOVA's code decides what may be asked for, and you approve each action that changes, sends or runs something, and each file or page a request opens. Two things need no approval: a file you name with `--file`, and looking at NOVA's own notes and lists.
+**The main rule:** a model can only suggest. NOVA's code decides what may be asked for, and you approve each action that changes, sends or runs something, and each file or page a request opens. Three things need no approval: a file you name with `--file`, looking at NOVA's own notes and lists, and a backup or restore you type yourself, which only makes a new folder.
 
 ## What could go wrong
 
@@ -41,6 +41,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_task_log` |
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
+| The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
 | New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test | `test_attacks.TestCode` |
@@ -53,12 +54,11 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 - **A program you approve with `--use`** is not contained.
 - **Hostile code inside ALIA** is not contained.
 - **Unusual secrets.** NOVA recognises common shapes of keys, not every one.
-- **Someone at your unlocked computer.** NOVA's notes and `nova_memory.db` are not encrypted.
+- **Someone at your unlocked computer.** NOVA's notes, `nova_memory.db` and backups are not encrypted.
 - **Unknown faults** in Windows, Python, Git or Ollama.
 
 ## Still to do in Milestone 5
 
-- Backup of NOVA's own data, with a restore drill
 - Personal and commercial data kept apart
 - Sign-in, when the dashboard arrives in Milestone 6
 
