@@ -7,6 +7,7 @@ python -m nova_intelligence --remember "something about you" | --recall "your qu
 python -m nova_intelligence --memories | --forget NUMBER
 python -m nova_intelligence --connect [PROGRAM] | --use PROGRAM "your request"
 python -m nova_intelligence --do "a job of several steps"
+python -m nova_intelligence --status
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -41,25 +42,31 @@ import contextlib
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import time
 import uuid
+from collections import Counter
 
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
                                              ContextAuthority, FetchPage, ForgetMemory,
-                                             InspectProgram, Memories, Programs, ReadFile,
+                                             InspectProgram, LLMAgent, Memories, Programs, ReadFile,
                                              ReadMemories, ReviewedTools, RunCommand,
                                              RunTests, SaveMemory, Task, TaskLog, ToolRefused,
                                              ToolRegistry, UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration import jobs
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, MAX_PLAN_STEPS,
-                                                         EditorAgent, TesterAgent)
+                                                         SPECIALISTS, EditorAgent,
+                                                         TesterAgent)
 from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument, Forget,
                                                        ListMemories, Operate, ReadDocument,
                                                        ReadPage, Recall, Remember, TestCode,
                                                        UndoEdit, UseProgram)
-from nova_intelligence.providers import OllamaProvider, ProviderRouter
+from nova_intelligence.providers import (OllamaProvider, ProviderConnectionError,
+                                         ProviderError, ProviderHTTPError,
+                                         ProviderNotLocalError, ProviderRouter,
+                                         ProviderTimeoutError)
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
 
@@ -95,6 +102,7 @@ LABELS = {
     "unchecked": "UNCHECKED. No automatic check applies, so check it yourself.",
 }
 HINTS = {
+    "PROVIDER_NOT_LOCAL": "NOVA uses only models that run here. Choose one with --model.",
     "PROVIDER_UNREACHABLE": "Is Ollama running?",
     "PROVIDER_REQUEST_FAILED": "Check that the model is installed: ollama list",
     "PROVIDER_TIMEOUT": "It was not tried again. Try a shorter request.",
@@ -105,6 +113,16 @@ HINTS = {
                           EditorAgent.MAX_INPUT_BYTES, TesterAgent.MAX_INPUT_BYTES,
                           MAX_INPUT_BYTES),
 }
+
+
+CHECKS = {
+    ProviderConnectionError: "Ollama isn't answering. Is it running?",
+    ProviderTimeoutError: "Ollama took too long to answer.",
+    ProviderNotLocalError: "it doesn't run on this computer, so NOVA won't send it anything.",
+    ProviderHTTPError: "Ollama refused the question.",
+}
+MODEL_AGENTS = frozenset({LLMAgent.NAME, *(agent.NAME for agent in SPECIALISTS)})
+STATUS_RUNS = 50
 
 
 class Problem(Exception):
@@ -613,9 +631,45 @@ def run_job(args, ask, provider, plan):
     return 0
 
 
+def status(args, provider):
+    """Whether the local model is ready, and how its last answers went."""
+    if args.request is not None:
+        raise Problem("--status takes no request")
+    try:
+        details = provider.check()
+    except ProviderError as exc:
+        ready = False
+        print("The model {} can't be used: {}".format(printable(provider.model), CHECKS.get(
+            type(exc), "Ollama gave an answer NOVA can't read.")))
+        if isinstance(exc, ProviderHTTPError) and exc.status == 404:
+            print("Ollama doesn't have it. The ones it has: ollama list")
+    else:
+        ready = True
+        print("The model {} is ready and runs on this computer ({}, {}).".format(
+            printable(provider.model), *(printable(str(details.get(k) or "size unknown"))
+                                         for k in ("parameter_size", "quantization_level"))))
+    path = os.path.join(args.data, "nova_tasks.db")
+    if not os.path.exists(path):
+        print("No tasks are recorded in this folder yet.")
+        return 0 if ready else 1
+    with TaskLog(path) as log:
+        runs = log.recent(MODEL_AGENTS, STATUS_RUNS)
+    print("The task log is intact.")
+    if runs:
+        answered = [seconds for _, error, seconds in runs if error is None]
+        print("Of the model's last {} tasks, {} gave an answer{}.".format(
+            len(runs), len(answered), ", in {:.0f} s at the median and {:.0f} s at most".format(
+                statistics.median(answered), max(answered)) if answered else ""))
+        for error, count in Counter(e for _, e, _ in runs if e is not None).most_common():
+            print("  {} x {}".format(count, error))
+    return 0 if ready else 1
+
+
 def handle(args, ask, provider):
     if not os.path.isdir(args.data):
         raise Problem("{} is not a folder".format(args.data))
+    if args.status:
+        return status(args, provider)
     if args.read is not None:
         return read_document(args, ask, provider)
     if args.edit is not None:
@@ -701,6 +755,8 @@ def main(argv=None, ask=input, provider=None):
                             "input first")
     files.add_argument("--do", action="store_true",
                        help="do a job of up to five steps. You see and accept them all first")
+    files.add_argument("--status", action="store_true",
+                       help="show whether the local model is ready and how its last tasks went")
     parser.add_argument("--folder", action="append",
                         help="where --read, --do, --edit, --undo and --test may look, or the "
                              "Git project for --operate (default: the current folder). Repeat "

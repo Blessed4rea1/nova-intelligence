@@ -18,6 +18,7 @@ from nova_intelligence.providers import (
     ProviderConfigurationError,
     ProviderError,
     ProviderHTTPError,
+    ProviderNotLocalError,
     ProviderProtocolError,
     ProviderRateLimitError,
     ProviderTimeoutError,
@@ -36,6 +37,9 @@ from nova_intelligence.providers.transport import (
 
 
 MESSAGES = [{"role": "user", "content": "Hello NOVA"}]
+
+
+LOCAL = {"details": {"format": "gguf", "parameter_size": "3.1B"}}
 
 
 class ContractTests(unittest.TestCase):
@@ -155,7 +159,7 @@ class OllamaConfigurationTests(unittest.TestCase):
 
         with patch(
             "nova_intelligence.providers.ollama.post_json",
-            return_value=response,
+            side_effect=[LOCAL, response],
         ) as mocked:
             result = provider.chat(MESSAGES)
 
@@ -172,9 +176,35 @@ class OllamaConfigurationTests(unittest.TestCase):
 
         with patch(
             "nova_intelligence.providers.ollama.post_json",
-            return_value={"message": {}},
+            side_effect=[LOCAL, {"message": {}}],
         ):
             with self.assertRaises(ProviderProtocolError):
+                provider.chat(MESSAGES)
+
+    def test_a_model_that_runs_elsewhere_gets_nothing(self):
+        for model, found in (
+                ("m", {**LOCAL, "remote_host": "https://ollama.com:443"}),
+                ("m", {**LOCAL, "remote_model": "gpt-oss:120b"}),
+                ("gpt-oss:120b-cloud", LOCAL), ("qwen3:CLOUD", LOCAL),
+                ("m", {"details": {"format": ""}}), ("m", {"details": None}), ("m", {})):
+            with self.subTest(model, found=found), patch(
+                    "nova_intelligence.providers.ollama.post_json",
+                    side_effect=[found, {"message": {"content": "x"}}]) as mocked:
+                with self.assertRaises(ProviderNotLocalError):
+                    OllamaProvider(model).chat(MESSAGES)
+                (address, body, headers, timeout), _ = mocked.call_args
+                self.assertEqual((mocked.call_count, address, body),
+                                 (1, "http://127.0.0.1:11434/api/show", {"model": model}))
+
+    def test_it_is_checked_before_every_chat(self):
+        """A model can be replaced by a remote one of the same name."""
+        provider = OllamaProvider("mycloud", timeout=300)  # a name may hold the word
+        with patch("nova_intelligence.providers.ollama.post_json", side_effect=[
+                LOCAL, {"message": {"content": "x"}}, {**LOCAL, "remote_host": "h"}]) as mocked:
+            self.assertEqual(provider.chat(MESSAGES), "x")
+            self.assertEqual([c[0][3] for c in mocked.call_args_list], [10, 300])
+            self.assertIs(mocked.call_args_list[0][1]["use_environment_proxy"], False)
+            with self.assertRaises(ProviderNotLocalError):
                 provider.chat(MESSAGES)
 
 
