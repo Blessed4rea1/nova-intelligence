@@ -22,11 +22,14 @@ LEAKS = ["-----BEGIN RSA " + "PRIVATE KEY-----", "sk-" + "ant-api03-" + "a1B2" *
          "nvapi-" + "x9Y8" * 10, "ghp" + "_" + "a1B2" * 9, "AKIA" + "ABCD1234EFGH5678",
          "eyJ" + "hbGciOiJIUzI1" + ".eyJ" + "zdWIiOiIxMjM0" + ".abc",
          "password = " + '"hunter22abc"', "{'api_key'" + ": 'abcd1234efgh'}",
-         "x = 1\nNVIDIA_API_KEY=" + "abcdef123456\ny = 2"]
+         "x = 1\nNVIDIA_API_KEY=" + "abcdef123456\ny = 2", "gsk" + "_" + "a1B2" * 13,
+         "AccountName=shop;Account" + "Key=" + "a1B/" * 21 + "==;", "Shared" + "AccessKey="
+         + "a1B+" * 11, "a1B2" * 13 + "JQQ" + "J99" + "a1B2" * 6 + "zz"]
 HARMLESS = ["password = get_password()", "token = request.headers['X-Token']", "API_KEY=",
             "Ask for the password and check that the token is valid.", 'secret = ""',
             "for key in keys:", "MAX_TOKEN = 5", 'api_key = os.environ["NVIDIA_API_KEY"]',
-            "TOKEN=get_token()", "sk-learn is a library"]
+            "TOKEN=get_token()", "sk-learn is a library", "gsk_ keys come from Groq",
+            "checksum " + "0123456789abcdef" * 2, "sha256 " + "0123456789abcdef" * 4]
 
 
 class TestGuardian(WorkflowBase):

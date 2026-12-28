@@ -259,6 +259,7 @@ Each agent has a total time limit per task: 150 s for `llm` and the specialist a
 | `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
 | `PROVIDER_NOT_LOCAL` | Ollama would run the model on another computer, so nothing was sent |
 | `PROVIDER_UNREACHABLE` | The request never fully reached the model, so it is safe to send again |
+| `PROVIDER_LIMIT_REACHED` | The request could pass the daily limit you set, so nothing was sent |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 
 **A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
@@ -289,6 +290,21 @@ with TaskLog("nova_tasks.db") as log:     # keep it open for as long as NOVA run
     runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
     runtime.execute(Task("t2", "coder", {"request": "Rename x to price.", "material": code}, {}), ctx)
 ```
+
+### Using Groq
+Groq runs larger models than this computer can. NOVA uses it only for a task that names it, by a requester who holds `llm:cloud`. It is never a fallback, and `python -m nova_intelligence "..."` can't use it.
+
+```python
+limit = DailyLimit("nova_usage.db", "groq", requests=100, tokens=200_000)   # both from nova_intelligence.providers
+router = ProviderRouter({"ollama": OllamaProvider(), "groq": GroqProvider(limit)})
+Task("t1", "planner", {"request": "...", "provider": "groq"}, {})
+```
+
+- **The daily limit isn't optional.** At the limit the result is `PROVIDER_LIMIT_REACHED`, and nothing is sent. A day starts at midnight UTC.
+- **It counts the most a request could use before sending it,** then corrects that from Groq's own figure. Without a figure the larger number stands, so NOVA can stop early but not late.
+- **It guards against accidents.** Deleting `nova_usage.db` resets it, and other programs using your key aren't counted. Set a limit in your Groq account as well if you add a payment method.
+- **The key** is read from the `GROQ_API_KEY` environment variable and sent only to `api.groq.com`. NOVA doesn't read `.env` files, though Git now ignores them.
+- NVIDIA has no such limit yet.
 
 ### Specialist agents
 Each one has a single job, fixed instructions and its own permission. All use the same model router as `llm`.
@@ -363,7 +379,7 @@ python -m nova_intelligence.cie --agent task_router report
 | `GUARDIAN_LOCAL_ONLY` | NOVA's memories would go to a cloud provider. They never do, even for someone who holds `llm:cloud` |
 | `GUARDIAN_FAILED` | Guardian could not check the task, so it did not run |
 
-The secret check covers `llm` and the specialist agents. It recognises common shapes only, so don't rely on it to make private material safe to send.
+The secret check covers `llm` and the specialist agents. It recognises common shapes only, and not Azure's older keys, which look like any checksum. So don't rely on it to make private material safe to send.
 
 **Critic** labels every successful answer in `result.critic`, and the label is in the task log.
 
@@ -390,6 +406,8 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 **Jobs of several steps** (`--do`) aren't workflows. Each step is a separate task with its own permission check, approval and record, and the records share the start of their task id. The rules are in `orchestration/jobs.py`. `open-file` and `open-page` are small workflows that open one file or page for a job.
 
 **Measuring quality.** `python -m nova_intelligence.quality` asks 73 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+
+Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 

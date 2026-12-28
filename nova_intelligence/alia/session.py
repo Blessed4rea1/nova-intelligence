@@ -4,6 +4,7 @@ A question goes to ALIA once. It is sent again only if ALIA refused it because t
 had expired, so ALIA never acted on it. If ALIA stops or gets stuck, NOVA starts it
 again but leaves it to the person to repeat the question.
 """
+import time
 from pathlib import Path
 
 from .client import ALIAHTTPClient
@@ -14,6 +15,7 @@ NOVA_ROOT = Path(__file__).resolve().parents[2]
 SANDBOX = "first-start"
 CHAT_TIMEOUT = ALIAHTTPClient.DEFAULT_TIMEOUT
 CLOSE_TIMEOUT = 5.0  # a stuck ALIA must not hold up the end
+ENDING_SECONDS = 1.0  # a crash cuts the connection just before Windows reports the end
 STUCK = ("ALIA_TIMEOUT", "TASK_TIMEOUT")
 
 
@@ -41,6 +43,14 @@ class ALIASession:
         client.login()
         self.client = client
 
+    def _ended(self, result):
+        """Whether ALIA stopped running, which may take a moment to show."""
+        if result.error_code == "ALIA_REQUEST_FAILED":
+            deadline = time.monotonic() + ENDING_SECONDS
+            while self.manager.running and time.monotonic() < deadline:
+                time.sleep(0.05)
+        return not self.manager.running
+
     def ask(self, question, execute):
         """Return ``(result, restarted)``. ``execute(messages)`` runs one ALIA task."""
         messages = self.messages + [{"role": "user", "content": question}]
@@ -54,7 +64,7 @@ class ALIASession:
             messages.append({"role": "assistant", "content": answer})
             # Leaves room for the next question.
             self.messages = messages[-(ALIAHTTPClient.MAX_MESSAGES - 2):]
-        restart = result.error_code in STUCK or (not result.success and not self.manager.running)
+        restart = result.error_code in STUCK or (not result.success and self._ended(result))
         if restart:
             self.manager.stop()
             self.manager.start()

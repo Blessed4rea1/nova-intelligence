@@ -1,8 +1,9 @@
 """Fixed questions that measure how well a model does the specialists' jobs.
 
-    python -m nova_intelligence.quality [--model NAME] [--agent NAME] [--save FILE]
+    python -m nova_intelligence.quality [--provider groq] [--model NAME] [--agent NAME]
+                                        [--save FILE]
 
-It asks a local Ollama model through the real runtime and marks every answer
+It asks a local Ollama model, or Groq if you say so, through the real runtime and marks every answer
 with plain code. No model marks another. Generated code is parsed, never run.
 
 A pass means one of two things:
@@ -14,22 +15,27 @@ Compare two results only if they show the same question set id.
 
 import argparse
 import ast
+import getpass
 import hashlib
 import json
+import os
 import re
 import statistics
 import sys
+import time
 from dataclasses import dataclass
 
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog, ToolRefused
 from nova_intelligence.orchestration.llm_agent import UnusableAnswer
 from nova_intelligence.orchestration.programs import for_model, only_asked, problem
 from nova_intelligence.orchestration.sandbox_tests import checks_nothing, defined
-from nova_intelligence.orchestration.specialists import (ConnectorAgent, OperatorAgent,
+from nova_intelligence.orchestration.specialists import (ConnectorAgent, MemoryKeeperAgent,
+                                                        OperatorAgent,
                                                         code_blocks, read_plan,
                                                         verdict_of)
 from nova_intelligence.orchestration.task_critic import QUOTED, check_quote
-from nova_intelligence.providers import OllamaProvider, ProviderRouter
+from nova_intelligence.providers import (DailyLimit, GroqProvider, OllamaProvider,
+                                         ProviderError, ProviderRouter)
 from nova_intelligence.runtime import NovaRuntime
 
 PROVED, FORM = "proved", "form"
@@ -633,15 +639,17 @@ class Stopped(RuntimeError):
     """The questions could not all be asked."""
 
 
-def ask_all(provider, questions=QUESTIONS, report=lambda row: None):
-    """Ask every question once and return one row for each."""
-    agents = {q.agent for q in questions}
-    authority = ContextAuthority({"quality": ["agent:" + name for name in agents]})
+def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0):
+    """Ask every question once and return one row for each. pause: seconds between them."""
+    router = ProviderRouter({"model": provider}, "model")
+    permissions = {"agent:" + q.agent for q in questions} | router.required_permissions_for()
+    authority = ContextAuthority({"quality": permissions})
     rows = []
     with TaskLog(":memory:") as log:
-        runtime = NovaRuntime(ProviderRouter({"ollama": provider}),
-                              authority=authority, task_log=log)
+        runtime = NovaRuntime(router, authority=authority, task_log=log)
         for q in questions:
+            if rows:
+                time.sleep(pause)
             task_input = {"request": q.request}
             if q.material is not None:
                 task_input["material"] = q.material
@@ -672,11 +680,40 @@ def summarise(rows):
     return lines
 
 
+class _Groq(GroqProvider):
+    """Remembers why a request failed, because a task's result says only that it did."""
+
+    REQUIRED_PERMISSIONS = GroqProvider.REQUIRED_PERMISSIONS
+    problem = None
+
+    def chat(self, messages):
+        try:
+            return super().chat(messages)
+        except ProviderError as exc:
+            self.problem = str(exc)
+            raise
+
+
+# Groq's free plan for its text models on 27 December 2026.
+GROQ_REQUESTS, GROQ_TOKENS, GROQ_PAUSE = 100, 200_000, 12.0  # 10 requests, 8,000 tokens a minute
+
+
+def _groq(model):
+    if not os.environ.get("GROQ_API_KEY", "").strip():
+        # Hidden while it is typed, kept only until this program ends.
+        os.environ["GROQ_API_KEY"] = getpass.getpass("Groq API key (not shown): ")
+    return _Groq(DailyLimit("nova_usage.db", "groq", GROQ_REQUESTS, GROQ_TOKENS),
+                 model, temperature=0)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m nova_intelligence.quality",
-        description="Measure a local model on NOVA's fixed specialist questions.")
-    parser.add_argument("--model", default="qwen2.5-coder:3b")
+        description="Measure a model on NOVA's fixed specialist questions.")
+    parser.add_argument("--provider", choices=("ollama", "groq"), default="ollama",
+                        help="groq sends the fixed questions to Groq, and nothing of yours")
+    parser.add_argument("--model", help="qwen2.5-coder:3b, or {} on Groq".format(
+        GroqProvider.DEFAULT_MODEL))
     parser.add_argument("--agent", choices=sorted({q.agent for q in QUESTIONS}))
     parser.add_argument("--save", metavar="FILE", help="save every answer as JSON (new file)")
     args = parser.parse_args(argv)
@@ -687,17 +724,26 @@ def main(argv=None):
             "pass" if row["passed"] else "FAIL", row["id"], row["seconds"],
             "; ".join(row["wrong"])), flush=True)
 
+    cloud = args.provider == "groq"
+    if cloud:  # Guardian never lets this agent use a cloud model
+        questions = [q for q in questions if q.agent != MemoryKeeperAgent.NAME]
+        if not questions:
+            parser.error("{} works only with a local model".format(args.agent))
+    model = args.model or (GroqProvider.DEFAULT_MODEL if cloud else "qwen2.5-coder:3b")
+    provider = _groq(model) if cloud else OllamaProvider(model, temperature=0)
     print("model {}, question set {}, {} questions".format(
-        args.model, question_set_id(), len(questions)), flush=True)
+        model, question_set_id(), len(questions)), flush=True)
     try:
-        rows = ask_all(OllamaProvider(args.model, temperature=0), questions, report)
+        rows = ask_all(provider, questions, report, GROQ_PAUSE if cloud else 0.0)
     except Stopped as exc:
-        print("Stopped: {}. This is not a result.".format(exc), file=sys.stderr)
+        problem = getattr(provider, "problem", None)
+        print("Stopped: {}{}. This is not a result.".format(
+            exc, " ({})".format(problem) if problem else ""), file=sys.stderr)
         return 2
     print("\n" + "\n".join(summarise(rows)))
     if args.save:
         with open(args.save, "x", encoding="utf-8") as f:
-            json.dump({"model": args.model, "question_set": question_set_id(), "rows": rows},
+            json.dump({"model": model, "question_set": question_set_id(), "rows": rows},
                       f, indent=1, ensure_ascii=False)
     return 0
 
