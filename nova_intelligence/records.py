@@ -22,7 +22,8 @@ from .orchestration.tools import ToolRefused
 TASKS, MEMORY, REVIEWED = "nova_tasks.db", "nova_memory.db", "nova_programs_reviewed.json"
 CIE_LOGS = (("CIE's records", "nova_cie.db"), ("The router's records", "nova_router.db"))
 BACKUPS = ".nova-backups"
-TRIES, PAUSE = 20, 0.5
+# A problem is believed only once the files have been still for STILL looks in a row.
+TRIES, STILL, PAUSE = 120, 12, 0.25
 SHOWN = 10
 
 
@@ -51,16 +52,19 @@ def _changed(path):
 
 def _logged(path):
     """Check a hash chain and its anchor. Return its records, or None if nothing is there."""
+    before, still = None, 0
     for left in reversed(range(TRIES)):
-        before = _changed(path)
+        now = _changed(path)
+        before, still = now, still + 1 if now == before else 0
         try:
             new = preflight(path)
             break
         except IntegrityError as exc:
             # A NOVA that is writing has the two apart for a moment. Damage stays still.
+            if not left or still == STILL:
+                raise Wrong("{}. If NOVA is running in this folder, close it and check "
+                            "again first".format(exc))
             time.sleep(PAUSE)
-            if not left or _changed(path) == before:
-                raise Wrong(str(exc))
     if new or not os.path.exists(path):
         return None
     rows, = _query(path, "SELECT id, action, payload, at FROM audit ORDER BY id")

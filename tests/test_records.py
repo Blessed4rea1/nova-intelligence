@@ -18,6 +18,7 @@ from nova_intelligence.providers import ProviderTimeoutError
 from tests.test_ask import CODE, DEBUG, SECRET, AskBase, Local
 
 CIE_LINE = "CIE's records"
+real_time = mock.patch.object(time, "sleep", time.sleep)  # AskBase takes the pauses out
 
 
 class TestVerify(AskBase):
@@ -127,6 +128,7 @@ class TestVerify(AskBase):
             cie.store.close()
         self.assertEqual(self.verify(), 0, self.out)
 
+    @real_time
     def test_while_nova_is_running(self):
         stop, failed = threading.Event(), []
 
@@ -146,6 +148,19 @@ class TestVerify(AskBase):
             stop.set()
             writer.join()
         self.assertEqual(failed, [])
+
+    @real_time
+    def test_a_slow_write_is_not_called_damage(self):
+        self.use()
+        staged = self.top / "nova_tasks.db.audit-head.tmp"
+        staged.write_bytes(b"{}")
+        finish = threading.Timer(1.5, staged.unlink)  # as when the disk is busy
+        finish.start()
+        try:
+            checks, _did = records.verify(self.data)
+        finally:
+            finish.join()
+        self.assertEqual([c for c in checks if not c[1]], [])
 
     def test_it_takes_no_request(self):
         self.assertEqual(self.verify("hello"), 2)
