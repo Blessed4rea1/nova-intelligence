@@ -85,10 +85,11 @@ def runs(rows):
         if action == STARTED:
             started[entry["run"]] = run = {
                 "at": at, "name": entry["agent"], "result": "not finished",
+                "cloud": entry["provider"] if entry.get("cloud") else None,
                 "approved": entry.get("approval") == "given"}
             found.append(run)
         elif action == REFUSED:
-            found.append({"at": at, "name": entry["agent"], "approved": False,
+            found.append({"at": at, "name": entry["agent"], "approved": False, "cloud": None,
                           "result": "refused: {}".format(entry["error_code"])})
         elif action == FINISHED:
             started[entry["run"]]["result"] = (
@@ -209,11 +210,13 @@ def summary(did):
     lines = ["What NOVA did: {:,} steps since {}. {}.".format(
         len(did), _when(did[0]["at"]),
         ", ".join("{:,} {}".format(n, result) for result, n in results.most_common()))]
-    lines.append("You approved {:,} of them. The newest:".format(
-        sum(run["approved"] for run in did)))
+    lines.append("{:,} of them were for a cloud model. You approved {:,}. The newest:".format(
+        sum(run["cloud"] is not None for run in did), sum(run["approved"] for run in did)))
     for run in reversed(did[-SHOWN:]):
-        lines.append("  {}  {}{}, {}".format(_when(run["at"]), run["name"], ", approved"
-                                             if run["approved"] else "", run["result"]))
+        lines.append("  {}  {}{}{}, {}".format(
+            _when(run["at"]), run["name"],
+            ", cloud model from " + run["cloud"] if run["cloud"] else "",
+            ", approved" if run["approved"] else "", run["result"]))
     return lines
 
 

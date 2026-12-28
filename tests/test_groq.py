@@ -1,6 +1,7 @@
 """Groq is used only on purpose, never past its daily limit, and never leaks its key."""
 import contextlib
 import io
+import json
 import os
 import sqlite3
 import tempfile
@@ -9,7 +10,7 @@ import traceback
 import unittest
 from unittest import mock
 
-from nova_intelligence import quality
+from nova_intelligence import quality, records
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.providers import (DailyLimit, GroqProvider, OllamaProvider,
                                          ProviderAuthenticationError,
@@ -223,6 +224,51 @@ class TestInNova(Base):
         self.post.assert_not_called()
         self.local.assert_not_called()
 
+    def test_the_log_says_where_each_request_was_meant_to_go(self):
+        self.ask()
+        self.ask(provider="groq")
+        self.ask(provider="groq", limit=self.limited(requests=0))
+        self.ask(provider="nobody " + KEY)
+        entries = [json.loads(r["payload"]) for r in self.log._store.q(
+            "SELECT payload FROM audit ORDER BY id")]
+        self.assertEqual(
+            [(e.get("provider"), e.get("cloud")) for e in entries if "agent" in e],
+            [("ollama", False), ("groq", True), ("groq", True), (None, None)])
+        self.assertEqual([e["error_code"] for e in entries if "agent" not in e],
+                         [None, None, "PROVIDER_LIMIT_REACHED", "PROVIDER_CONFIGURATION_ERROR"])
+        self.assertNotIn(KEY, str(entries))
+
+    def test_it_is_in_the_log_before_anything_is_sent(self):
+        def look(*_args):
+            row, = self.log._store.q("SELECT payload FROM audit")
+            self.assertIs(json.loads(row["payload"])["cloud"], True)
+            return reply("Hello")
+        self.post.side_effect = look
+        self.assertTrue(self.ask(provider="groq").success)
+
+    def test_each_step_of_a_workflow_says_it_too(self):
+        self.authority = ContextAuthority({"cloud": ["agent:coder", "agent:reviewer",
+                                                     "llm:cloud"]})
+        self.post.return_value = reply("```python\nx = 1\n```")
+        NovaRuntime(ProviderRouter({"ollama": OllamaProvider(), "groq": GroqProvider(self.limit)}),
+                    authority=self.authority, task_log=self.log).execute(
+            Task("t", "reviewed-code", {"request": "Set x", "provider": "groq"}, {}),
+            self.authority.issue("cloud"))
+        steps = [json.loads(r["payload"]) for r in self.log._store.q(
+            "SELECT payload FROM audit WHERE action='task_started' ORDER BY id")]
+        self.assertGreater(len(steps), 1)
+        self.assertEqual({(s["agent"], s.get("provider")) for s in steps if "step" in s}
+                         - {("coder", "groq"), ("reviewer", "groq")}, set())
+        self.assertNotIn("provider", steps[0])  # the workflow itself sends nothing
+
+    def test_a_provider_with_an_odd_name(self):
+        name = "my secret " + KEY
+        router = ProviderRouter({name: OllamaProvider()}, name)
+        NovaRuntime(router, authority=self.authority, task_log=self.log).execute(
+            Task("t", "writer", {"request": "Hi"}, {}), self.authority.issue("home"))
+        row = self.log._store.q("SELECT payload FROM audit ORDER BY id")[0]
+        self.assertRegex(json.loads(row["payload"])["provider"], "^sha256:")
+
     def test_a_groq_key_is_not_sent(self):
         self.assertEqual(self.ask(provider="groq", request="Is " + KEY + " valid?").error_code,
                          "GUARDIAN_SECRET_TO_CLOUD")
@@ -247,6 +293,22 @@ class TestMeasuring(Base):
         self.assertEqual((code, self.post.call_count, self.sleep.call_count), (0, 6, 5))
         self.assertIn("model openai/gpt-oss-120b", out)
         self.assertIn("planner   form     3 of 6", out)
+        checks, did = records.verify(os.path.dirname(self.path))
+        self.assertTrue(all(ok for _, ok, _ in checks), checks)
+        self.assertEqual([(r["name"], r["cloud"], r["result"]) for r in did],
+                         [("planner", "groq", "done")] * 6)
+
+    def test_nothing_is_sent_if_it_can_not_be_recorded(self):
+        with TaskLog(os.path.join(os.path.dirname(self.path), "nova_tasks.db")):
+            code, out = self.run_quality("--agent", "planner")
+        self.assertEqual(code, 2)
+        self.assertIn("already open in another NOVA process", out)
+        self.post.assert_not_called()
+
+    def test_measuring_a_local_model_keeps_no_log(self):
+        with mock.patch.object(OllamaProvider, "chat", return_value="1. writer: do it"):
+            self.assertEqual(self.run_quality("--agent", "planner", "--provider", "ollama")[0], 0)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), [])
 
     def test_no_question_looks_like_a_secret(self):
         code, out = self.run_quality()  # each passes Guardian, so each is asked

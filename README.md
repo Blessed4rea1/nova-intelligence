@@ -226,7 +226,7 @@ This guards against mistakes and against text that tries to mislead the model. I
 python -m nova_intelligence --verify --data FOLDER
 ```
 
-This checks every record NOVA keeps in a folder, then lists what it did: how many steps, how many you approved, and the newest ten. It changes nothing and uses no model. The exit code is 0 if everything passed, 1 if something is wrong or there is nothing to check, and 2 if it could not run.
+This checks every record NOVA keeps in a folder, then lists what it did: how many steps, how many were for a cloud model, how many you approved, and the newest ten. Entries made before 28 December 2026 don't say which model was meant, so they aren't counted as cloud. It changes nothing in that folder and uses no model. The exit code is 0 if everything passed, 1 if something is wrong or there is nothing to check, and 2 if it could not run.
 
 | Record | What is checked |
 |---|---|
@@ -236,6 +236,8 @@ This checks every record NOVA keeps in a folder, then lists what it did: how man
 | Reviewed programs | The file can be read. A change by another program would not show |
 
 It does not cover CIE's performance measurements. Someone who can rewrite both a log and its `.audit-head` file, or who deletes both, can hide it, so keep a copy off this computer.
+
+**Backups, restores and checks are recorded too,** and so is every command refused because of your two spaces. They go in a log of their own, `.nova\nova_tasks.db` in your user folder, because a check must not change the folder it checks. It holds the command, the space and the result, but no paths. If it can't be written, NOVA says so and carries on, since you need these commands most when something is broken. Check it with `--verify --data C:\Users\you\.nova`. `--backup` includes it only if you back up that folder as well.
 
 ### Back up NOVA's data
 ```bash
@@ -431,7 +433,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 
 **Measuring quality.** `python -m nova_intelligence.quality` asks 73 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
 
-Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan.
+Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails.
 
 Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
 

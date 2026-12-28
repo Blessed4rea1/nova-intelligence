@@ -1,6 +1,6 @@
 # Threat model
 
-What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer. NOVA has no website, no remote access and no accounts yet. Review this again before it gets any of them.
+What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer, and the tests that run on GitHub. NOVA has no website, no remote access and no accounts yet. Review this again before it gets any of them.
 
 ## What is protected
 
@@ -19,6 +19,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Files, web pages, notes and what programs answer | **No**. They are information, never instructions |
 | An MCP program you listed | **No**, but once you approve it, it can do whatever you can |
 | ALIA | Kept apart by login and settings, not contained |
+| GitHub | Yes, with NOVA's code, its history and the Groq key you store there. Never with your files, notes or records |
 
 **The main rule:** a model can only suggest. NOVA's code decides what may be asked for, and you approve each action that changes, sends or runs something, and each file or page a request opens. Three things need no approval: a file you name with `--file`, looking at NOVA's own notes and lists, and a backup or restore you type yourself, which only makes a new folder.
 
@@ -40,14 +41,29 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | `--defend` looks at or attacks something it shouldn't | It reads only the one folder you name, which you approve, and never runs or contacts anything. Each fix is an exact change you approve, and it won't change NOVA's own code | `test_defence`, `test_attacks.TestPermissions` |
 | Private text reaches a cloud model | The command has no cloud model. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys. `quality --provider groq` sends only its fixed questions | `test_groq`, `test_guardian_critic`, `test_provider_router`, `test_status` |
 | A cloud model costs more than you meant | Groq can't be used without a daily limit, counted before each request is sent. Deleting the count resets it, and NVIDIA has no limit yet | `test_groq` |
-| Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_task_log` |
+| Something is sent to a cloud model and nobody can tell later | The task log names the provider, and whether it is a cloud one, before anything is sent. `quality --provider groq` keeps a log too, and sends nothing without it | `test_groq`, `test_records` |
+| A backup, restore or check goes unnoticed, or an attempt to cross the spaces | Each is recorded in a log beside `spaces.json`, away from the folder it is about. If that log can't be written, NOVA says so and carries on | `test_command_log`, `test_spaces` |
+| Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_command_log`, `test_task_log` |
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
 | Personal and commercial work mix | Once you list the two spaces, `--space` uses one alone, and commands without it use neither. Backups stay in their space | `test_spaces` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
-| New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test | `test_attacks.TestCode` |
+| New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test, and so does any module nobody has looked at. Code that hides what it does gets past it | `test_attacks.TestCode` |
+
+## The tests on GitHub
+
+`.github/workflows/tests.yml` runs the tests on GitHub's computers for every pull request. A pull request can hold code nobody has read yet, so what matters is what that code could reach.
+
+| Threat | What stops it |
+|---|---|
+| A pull request's code changes the project | The run may only read the code, and its Git login is not left behind for the tests |
+| It takes the Groq key | The tests never get the key. Only the planner job does, and someone with write access has to start that by hand |
+| It reaches your files or records | They are never on GitHub. Each run starts on a new, empty computer |
+| An action NOVA uses is replaced by a harmful one | Both are fixed to an exact version by its fingerprint |
+
+**What this doesn't stop:** anyone who can push to the repository can write a workflow that reads the Groq key, so give write access to nobody you wouldn't give the key to. A run that passes shows the tests pass, not that the code is safe, so read a change before you merge it. Protect the GitHub account with two-step login.
 
 ## What nothing here stops
 

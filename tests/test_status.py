@@ -82,6 +82,12 @@ class TestRecent(unittest.TestCase):
             self.assertEqual(log.recent(agents, 9),
                              [("llm", None, 3), ("coder", "E", 2), ("llm", None, 0)])
             self.assertEqual(log.recent(agents, 1), [("llm", None, 3)])
+            # A cloud model's times say nothing about the one on this computer.
+            for cloud in (True, False):
+                log.finished(log.started(Task("t", "llm", {}, {}), context, True, 1, None,
+                                         ("p", cloud)),
+                             ExecutionResult("t", "llm", True, duration_ms=8000 + cloud * 1000))
+            self.assertEqual(log.recent(agents, 2), [("llm", None, 8), ("llm", None, 3)])
         with self.assertRaises(RuntimeError):
             log.recent(agents, 1)
 

@@ -6,6 +6,7 @@ import time
 from .authority import ContextAuthority
 from .contracts import MAX_TIME_LIMIT_SECONDS, ExecutionContext, ExecutionResult, Task
 from .limited_run import LimitedRun
+from .llm_agent import LLMAgent
 from .registry import AgentRegistry
 from .task_critic import TaskCritic
 from .task_guardian import TaskGuardian
@@ -163,9 +164,12 @@ class Orchestrator:
             limit = min(limit, task.time_limit)
 
         run = None
+        agent = None if workflow is not None else self.registry.resolve(task.agent)
         try:
             if self._log is not None:
-                run = self._log.started(task, context, verified, limit, link)
+                run = self._log.started(
+                    task, context, verified, limit, link,
+                    agent.destination(task) if isinstance(agent, LLMAgent) else None)
         except Exception as exc:
             return self._failure(
                 task, "TASK_LOG_UNAVAILABLE",
@@ -175,8 +179,7 @@ class Orchestrator:
         if workflow is not None:
             result = self._run_workflow(workflow, task, context, limit, run)
             return result if run is None else self._record(task, run, result)
-        return self._run_limited(
-            self.registry.resolve(task.agent), task, context, limit, run)
+        return self._run_limited(agent, task, context, limit, run)
 
     def _run_workflow(self, workflow, task, context, limit, run):
         """Run the steps in order. run is the workflow's own id in the task log."""

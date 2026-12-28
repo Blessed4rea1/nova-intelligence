@@ -61,8 +61,11 @@ class AskBase(unittest.TestCase):
         pause = patch.object(nova.time, "sleep")
         self.pause = pause.start()
         self.addCleanup(pause.stop)
-        # Not the spaces of whoever runs the tests.
-        listed = patch.object(spaces, "FILE", os.path.join(self.data, "no-spaces.json"))
+        # Not the spaces and the command log of whoever runs the tests.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = home.name
+        listed = patch.object(spaces, "FILE", os.path.join(self.home, "spaces.json"))
         listed.start()
         self.addCleanup(listed.stop)
 
@@ -84,16 +87,31 @@ class AskBase(unittest.TestCase):
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
-    def rows(self, name, query):
-        db = sqlite3.connect(os.path.join(self.data, name))
+    def rows(self, name, query, folder=None):
+        db = sqlite3.connect(os.path.join(folder or self.data, name))
         try:
             return db.execute(query).fetchall()
         finally:
             db.close()
 
-    def log(self):
+    def log(self, folder=None):
         return [(action, json.loads(payload)) for action, payload in
-                self.rows("nova_tasks.db", "SELECT action, payload FROM audit ORDER BY id")]
+                self.rows("nova_tasks.db", "SELECT action, payload FROM audit ORDER BY id",
+                          folder)]
+
+    def commands(self):
+        """What the command log says, as ``(command, result)``."""
+        if not os.path.exists(os.path.join(self.home, "nova_tasks.db")):
+            return []
+        entries, found = self.log(self.home), []
+        for action, entry in entries:
+            if action == "task_refused":
+                found.append((entry["agent"], entry["error_code"]))
+            elif action == "task_finished":
+                name, = [e["agent"] for a, e in entries
+                         if a == "task_started" and e["run"] == entry["run"]]
+                found.append((name, entry["error_code"] or "done"))
+        return found
 
     def outcomes(self):
         return self.rows("nova_router.db", "SELECT category, success, task_id FROM telemetry "

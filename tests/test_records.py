@@ -102,7 +102,7 @@ class TestVerify(AskBase):
         did = self.out[self.out.index("What NOVA did"):].splitlines()
         self.assertRegex(did[0], r"What NOVA did: 4 steps since 20\d\d-\d\d-\d\d \d\d:\d\d\. "
                                  r"3 done, 1 failed\.")
-        self.assertIn("You approved 1 of them", did[1])
+        self.assertIn("0 of them were for a cloud model. You approved 1.", did[1])
         self.assertRegex(did[2], r"save_memory, approved, done")
         self.assertRegex(did[4], r"debugger, failed: PROVIDER_TIMEOUT")
         self.assertRegex(did[5], r"debugger, done")
@@ -116,6 +116,17 @@ class TestVerify(AskBase):
         self.assertEqual([(r["name"], r["result"], r["approved"]) for r in did],
                          [("one", "not finished", False), ("two", "refused: NO", False),
                           ("three", "interrupted", True)])
+
+    def test_what_was_for_a_cloud_model(self):
+        did = records.runs([
+            ("task_started", {"run": "a", "agent": "one", "provider": "ollama", "cloud": False}, 1),
+            ("task_started", {"run": "b", "agent": "two", "provider": "groq", "cloud": True}, 2),
+            ("task_started", {"run": "c", "agent": "old"}, 3)])
+        self.assertEqual([r["cloud"] for r in did], [None, "groq", None])
+        lines = records.summary(did)
+        self.assertIn("1 of them were for a cloud model. You approved 0.", lines[1])
+        self.assertIn("two, cloud model from groq, not finished", lines[3])
+        self.assertNotIn("cloud", lines[2] + lines[4])
 
     def test_after_real_cycles_and_a_rollback(self):
         self.make_cie(3)
@@ -306,7 +317,7 @@ class TestVerify(AskBase):
     def test_text_from_a_record_can_not_disturb_the_screen(self):
         with mock.patch.object(records, "verify", return_value=(
                 [("Task log", False, "x\x1b[2J")], [{"at": 0, "name": "a\u202e", "approved": False,
-                                                    "result": "done"}])):
+                                                    "cloud": None, "result": "done"}])):
             self.run_nova("--verify", provider=Local())
         self.assertNotIn("\x1b", self.out)
         self.assertNotIn("\u202e", self.out)

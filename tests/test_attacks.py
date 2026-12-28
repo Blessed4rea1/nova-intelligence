@@ -351,15 +351,28 @@ class TestPermissions(AttackBase):
 
 class TestCode(unittest.TestCase):
     """Which files of NOVA can start programs, use the network, call Windows directly or run
-    text as code. A new place needs a row here, so that someone looks at it first."""
+    text as code. A new place needs a row here, so that someone looks at it first. So does
+    any module that is in neither list below.
+
+    It finds what is written plainly. Code that hides what it does, such as
+    ``getattr(os, "sys" + "tem")``, gets past it, so changes still need reading."""
 
     WAYS = {"subprocess": "programs", "multiprocessing": "programs", "socket": "network",
             "http.client": "network", "urllib.request": "network", "ssl": "network",
             "ctypes": "windows", "winreg": "windows", "_winapi": "windows",
             "pickle": "code", "marshal": "code", "shelve": "code", "runpy": "code",
             "importlib": "code", "code": "code"}
-    CALLS = {"eval": "code", "exec": "code", "__import__": "code", "system": "programs",
-             "popen": "programs", "startfile": "programs"}
+    # They can't do any of that by themselves. Look at what a module offers before adding it.
+    HARMLESS = set(
+        "__future__ abc argparse ast builtins codecs collections contextlib copy csv dataclasses "
+        "datetime decimal difflib enum errno fcntl getpass glob hashlib hmac html.parser "
+        "http.cookiejar ipaddress json math msvcrt nova_intelligence os pathlib queue random re "
+        "secrets shutil sqlite3 stat statistics symtable sys tempfile threading time types typing "
+        "unicodedata unittest urllib.error urllib.parse uuid".split())
+    BUILT_IN = {"eval", "exec", "__import__"}
+    OS = {"system", "popen", "startfile", "fork", "forkpty", "posix_spawn", "posix_spawnp",
+          *(kind + end for kind in ("exec", "spawn") for end in (
+              "l", "le", "lp", "lpe", "v", "ve", "vp", "vpe"))}
     EXPECTED = {
         "alia/client.py": {"network"},
         "alia/launcher.py": {"code"},
@@ -385,18 +398,21 @@ class TestCode(unittest.TestCase):
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                names = [node.module] + [node.module + "." + a.name for a in node.names]
-            elif isinstance(node, ast.Call):
-                called = getattr(node.func, "id", getattr(node.func, "attr", ""))
-                if called in self.CALLS:
-                    yield self.CALLS[called]
-                for word in node.keywords:
-                    if word.arg == "shell":
-                        yield "shell"
+                names = [node.module + "." + a.name for a in node.names]
+                for a in node.names:
+                    if a.name in self.OS or a.name in self.BUILT_IN or a.name == "*":
+                        yield "programs" if a.name in self.OS else "code"
+            elif isinstance(node, ast.Name) and node.id in self.BUILT_IN:
+                yield "code"  # even if it is not called here
+            elif isinstance(node, ast.Attribute) and node.attr in self.OS | self.BUILT_IN:
+                yield "code" if node.attr in self.BUILT_IN else "programs"
+            elif isinstance(node, ast.keyword) and node.arg == "shell":
+                yield "shell"
             for name in names:
-                for way, kind in self.WAYS.items():
-                    if name == way or name.startswith(way + "."):
-                        yield kind
+                parts = name.split(".")
+                inside = {".".join(parts[:n]) for n in range(1, len(parts) + 1)}
+                kinds = {kind for way, kind in self.WAYS.items() if way in inside}
+                yield from kinds or (() if inside & self.HARMLESS else ("unknown",))
 
     def test_only_known_files_can_act(self):
         top, found = Path(nova_intelligence.__file__).parent, {}
@@ -409,9 +425,25 @@ class TestCode(unittest.TestCase):
     def test_the_search_finds_each_way(self):
         for code in ("import subprocess", "from subprocess import run", "import os\nos.system('')",
                      "from urllib import request", "import http.client", "exec('')",
-                     "f(shell=True)", "from ctypes import wintypes"):
-            self.assertTrue(set(self.ways(ast.parse(code))), code)
-        self.assertEqual(set(self.ways(ast.parse("from urllib.parse import quote"))), set())
+                     "f(shell=True)", "from ctypes import wintypes", "from http import client",
+                     "import os\nos.spawnv(0, '', [])", "import os\nos.execv('', [])",
+                     "import os\nrun = os.system", "from os import system as s", "run = eval",
+                     "from os import *", "import builtins\nbuiltins.exec('')",
+                     "from builtins import exec as e", "import urllib", "import http"):
+            with self.subTest(code=code):
+                self.assertTrue(set(self.ways(ast.parse(code))))
+        for name in ("asyncio", "smtplib", "ftplib", "http.server", "webbrowser", "socketserver",
+                     "xmlrpc.client", "concurrent.futures", "cffi", "requests", "_socket", "nt",
+                     "a_module_nobody_has_looked_at"):
+            with self.subTest(name=name):
+                self.assertEqual(set(self.ways(ast.parse("import " + name))), {"unknown"})
+                self.assertEqual(set(self.ways(ast.parse("from {} import x".format(name)))),
+                                 {"unknown"})
+        for code in ("from urllib.parse import quote", "from urllib import parse",
+                     "import os.path", "db.execute('')", "from . import web",
+                     "from nova_intelligence.orchestration import web"):
+            with self.subTest(code=code):
+                self.assertEqual(set(self.ways(ast.parse(code))), set())
 
 
 if __name__ == "__main__":
