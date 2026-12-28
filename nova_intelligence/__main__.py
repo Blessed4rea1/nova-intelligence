@@ -1,6 +1,7 @@
 """python -m nova_intelligence "your request" [--file FILE | --read FILE | --edit FILE]
 python -m nova_intelligence --test FILE
 python -m nova_intelligence --undo
+python -m nova_intelligence --defend FOLDER
 python -m nova_intelligence --operate "your question"
 python -m nova_intelligence --web ADDRESS "your question"
 python -m nova_intelligence --remember "something about you" | --recall "your question"
@@ -22,6 +23,9 @@ saves it only if you approve. --undo puts the file back the same way.
 
 With --test, the model writes tests for a Python file, and NOVA runs them in a sandbox
 if you approve.
+
+With --defend, NOVA looks for known weaknesses in one project folder of yours, without a
+model. It can fix the simplest ones. You approve each change, and it then checks again.
 
 With --operate, the model picks one command from a short fixed list, such as Git's status
 or the free disk space, and NOVA runs it if you approve. None of them changes anything.
@@ -66,16 +70,19 @@ from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
-                                             ContextAuthority, FetchPage, ForgetMemory,
+                                             CheckProject, ContextAuthority, FetchPage,
+                                             FixWeakness, ForgetMemory,
                                              InspectProgram, LLMAgent, Memories, Programs, ReadFile,
                                              ReadMemories, ReviewedTools, RunCommand,
                                              RunTests, SaveMemory, Task, TaskLog, ToolRefused,
                                              ToolRegistry, UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration import jobs
+from nova_intelligence.orchestration.defence import ALL_RULES
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, MAX_PLAN_STEPS,
                                                          SPECIALISTS, EditorAgent,
                                                          TesterAgent)
-from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument, Forget,
+from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument,
+                                                       FindWeaknesses, FixOneWeakness, Forget,
                                                        ListMemories, Operate, ReadDocument,
                                                        ReadPage, Recall, Remember, TestCode,
                                                        UndoEdit, UseProgram)
@@ -95,13 +102,13 @@ AGENTS = {
     "llm": "answers general questions",
 }
 # Whoever is at the keyboard may use these agents, --read, --edit, --undo, --test,
-# --operate, --web, --connect, --use, --do and NOVA's memory, and nothing else: no cloud
+# --defend, --operate, --web, --connect, --use, --do and NOVA's memory, and nothing else: no cloud
 # model and no ALIA.
 USER = "local-user"
 ALIA_POLICY = {USER: ["alia:chat"]}  # with --alia, and nothing else
 POLICY = {USER: ["llm:chat"] + ["agent:" + name for name in AGENTS if name != "llm"]
           + ["tool:read_file", "agent:reader", "tool:change_file", "agent:editor",
-             "tool:undo_change", "agent:tester", "tool:run_tests",
+             "tool:undo_change", "tool:check_project", "tool:fix_weakness", "agent:tester", "tool:run_tests",
              "agent:operator", "tool:run_command",
              "agent:researcher", "tool:fetch_page",
              "tool:save_memory", "tool:read_memories", "tool:forget_memory",
@@ -310,6 +317,60 @@ def undo(args, ask, provider):
     print("Put back {}\nTo bring the change back, use --undo {}".format(
         printable(result.output["path"]), result.output["change"]))
     return 0
+
+
+def defend(args, ask, provider):
+    if args.request is not None:
+        raise Problem("--defend takes no request")
+    result = run_with_tools(args, ask, provider, [(CheckProject, ())], FindWeaknesses, {})
+    if not result.success:
+        return present(result)
+    checked = result.output
+    found, prints = checked["found"], dict(checked["sha256"])
+    print("Checked {:,} files. {}".format(checked["files"], "Found {:,}:".format(
+        len(found) + checked["more"]) if found else "None of the checks found anything."))
+    for rule in dict.fromkeys(f["rule"] for f in found):
+        print("\n{} ({})\nWhat to do: {}".format(
+            ALL_RULES[rule].title, ALL_RULES[rule].cwe, ALL_RULES[rule].advice))
+        for f in found:
+            if f["rule"] == rule:
+                print("  {}, line {}".format(printable(f["path"]), f["line"]))
+    if checked["more"]:
+        print("{:,} more are not shown.".format(checked["more"]))
+    if checked["skipped"]:
+        print("\nNot fully checked:")
+        for path, reason in checked["skipped"]:
+            print("  {}: {}".format(printable(path), printable(reason)))
+    print("\nThese checks know a few common weaknesses, so {}.".format(
+        "there may be others. Some of these may be harmless" if found
+        else "this doesn't prove the project is safe"))
+    left = len(found) + checked["more"]
+    fixes = list(dict.fromkeys((f["path"], f["rule"]) for f in found if f["fix"]))
+    if fixes:
+        print("\nNOVA can make {} simple fix{}. You see each change first, and nothing changes "
+              "unless you approve it.".format(len(fixes), "" if len(fixes) == 1 else "es"),
+              flush=True)
+    for path, rule in fixes:
+        result = run_with_tools(args, ask, provider, [(FixWeakness, (backups(args),))],
+                                FixOneWeakness, {"path": path, "rule": rule,
+                                                 "sha256": prints[path]})
+        if not result.success:
+            print("Left as it was: {}".format(printable(result.error_message)))
+            continue
+        done = result.output
+        prints[path] = done["sha256"]  # for the next fix in the same file
+        left -= sum((f["path"], f["rule"]) == (path, rule) for f in found) - len(done["left"])
+        print({"fixed": "FIXED. The same check no longer finds it, and still finds a test case "
+                        "that has it.",
+               "partly": "PARTLY FIXED. Line {} still needs you.".format(
+                   ", ".join(map(str, done["left"]))),
+               "inconclusive": "NOT PROVED. The file was changed, but checking it again gave no "
+                               "clear result."}[done["status"]])
+        print("Run your own tests. To put it back, use --undo {} --folder \"{}\"".format(
+            done["change"], printable(os.path.abspath(args.defend))))
+        if done["status"] == "inconclusive":
+            left += 1
+    return 1 if left else 0
 
 
 def test_code(args, ask, provider):
@@ -798,6 +859,10 @@ def restore_backup(args):
 
 
 def handle(args, ask, provider):
+    if args.defend is not None:  # the folder you name is the only one it may look in
+        if args.folder:
+            raise Problem("--defend names its folder itself, so leave out --folder")
+        args.folder = [args.defend]
     spaces.choose(args, uses_folders=args.operate or args.do or any(
         given is not None for given in (args.read, args.edit, args.undo, args.test)))
     if args.space is not None:
@@ -820,6 +885,8 @@ def handle(args, ask, provider):
         return edit_document(args, ask, provider)
     if args.undo is not None:
         return undo(args, ask, provider)
+    if args.defend is not None:
+        return defend(args, ask, provider)
     if args.test is not None:
         return test_code(args, ask, provider)
     if args.operate:
@@ -879,6 +946,9 @@ def main(argv=None, ask=input, provider=None):
                        help="put a file back as it was before a change (default: the newest)")
     files.add_argument("--test", metavar="FILE",
                        help="a small Python file to write tests for and run in a sandbox")
+    files.add_argument("--defend", metavar="FOLDER",
+                       help="look for known weaknesses in a project of yours. You approve each "
+                            "fix")
     files.add_argument("--operate", action="store_true",
                        help="answer from one command that only looks, such as Git's status or "
                             "the free disk space. You see the exact command first")

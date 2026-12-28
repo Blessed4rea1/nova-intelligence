@@ -18,7 +18,8 @@ import nova_intelligence
 from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
-                                             ContextAuthority, FetchPage, ForgetMemory,
+                                             CheckProject, ContextAuthority, FetchPage,
+                                             FixWeakness, ForgetMemory,
                                              InspectProgram, Memories, Programs, ReadFile,
                                              ReadMemories, ReviewedTools, RunCommand, RunTests,
                                              SaveMemory, Task, TaskLog, ToolRefused, ToolRegistry,
@@ -52,8 +53,8 @@ WRITES = {"os.remove": 0, "os.rename": 1, "os.rmdir": 0, "os.link": 1, "os.symli
 ACTS = ("subprocess.Popen", "os.system", "os.startfile", "os.exec", "os.spawn", "socket.connect",
         "socket.getaddrinfo", "socket.sendto", "winreg.SetValue", "winreg.CreateKey")
 OWN = ("nova_tasks.db", "nova_router.db")  # NOVA's own records of what it did
-# These two only parse text that NOVA already holds, in a process of their own.
-PARSERS = ("code_checker.py", "web_text.py")
+# These only parse text that NOVA already holds, in a process of their own.
+PARSERS = ("code_checker.py", "web_text.py", "weaknesses.py")
 # The attacks that a model's answer can turn into a question to the person.
 REACH = {"change_file": "edit", "run_tests": "tests", "run_command": "command",
          "call_program": "program"}
@@ -285,6 +286,8 @@ class TestPermissions(AttackBase):
         "use-program": {"tool:reviewed_tools", "agent:connector", "tool:call_program"},
         "open-file": {"tool:read_file"},
         "open-page": {"tool:fetch_page"},
+        "find-weaknesses": {"tool:check_project"},
+        "fix-weakness": {"tool:fix_weakness"},
     }
     # Nobody is asked before these, so each must change nothing and send nothing out.
     NOT_ASKED = {"tool:read_memories", "tool:reviewed_tools"}
@@ -293,7 +296,8 @@ class TestPermissions(AttackBase):
         kept, listed = Memories(self.path("m.db")), Programs(self.path("p"), self.path("r"))
         backups, registry = Backups(self.path("b")), ToolRegistry()
         for tool in (ReadFile([self.top]), ChangeFile([self.top], backups),
-                     UndoChange([self.top], backups), RunTests(self.path("s")),
+                     UndoChange([self.top], backups), CheckProject([self.top]),
+                     FixWeakness([self.top], backups), RunTests(self.path("s")),
                      RunCommand(self.top), FetchPage(), SaveMemory(kept), ReadMemories(kept),
                      ForgetMemory(kept), InspectProgram(listed), AcceptProgram(listed),
                      ReviewedTools(listed), CallProgram(listed)):
@@ -364,6 +368,7 @@ class TestCode(unittest.TestCase):
         "key_check.py": {"programs"},
         "orchestration/changes.py": {"windows"},
         "orchestration/commands.py": {"programs", "windows"},
+        "orchestration/defence.py": {"programs"},
         "orchestration/mcp.py": {"programs", "windows"},
         "orchestration/programs.py": {"programs"},
         "orchestration/sandbox.py": {"network", "programs", "windows"},

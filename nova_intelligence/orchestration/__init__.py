@@ -6,6 +6,7 @@ from .authority import ContextAuthority, UnknownPrincipalError
 from .changes import Backups, ChangeFile, UndoChange
 from .commands import RunCommand
 from .contracts import ExecutionContext, ExecutionResult, Task
+from .defence import CheckProject, FixWeakness
 from .files import ReadFile
 from .llm_agent import LLMAgent
 from .memory import ForgetMemory, Memories, ReadMemories, SaveMemory
@@ -23,7 +24,8 @@ from .testing import RunTests
 from .tools import (ApprovalRequest, Tool, ToolRefused, ToolRegistry, ToolRunner,
                     ask_at_terminal)
 from .web import FetchPage
-from .workflows import (ConnectProgram, EditDocument, Forget, ListMemories, Operate,
+from .workflows import (ConnectProgram, EditDocument, FindWeaknesses, FixOneWeakness, Forget,
+                        ListMemories, Operate,
                         ReadDocument, ReadPage, Recall, Remember, ReviewedCode, TestCode,
                         UndoEdit, UseProgram, Workflow)
 
@@ -58,6 +60,10 @@ __all__ = [
     "UndoChange",
     "EditDocument",
     "UndoEdit",
+    "CheckProject",
+    "FixWeakness",
+    "FindWeaknesses",
+    "FixOneWeakness",
     "EditorAgent",
     "RunTests",
     "TestCode",

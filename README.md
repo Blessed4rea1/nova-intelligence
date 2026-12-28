@@ -72,6 +72,30 @@ NOVA asks twice, with a new code each time: to read the file, then to change it.
 
 `--undo` puts back the newest change, after showing you the difference and asking. To choose another one, add the id NOVA printed: `--undo 20261227-162042-2fbb8d`. Give the same `--data` folder as for the edit, because that is where the backups are. See [Changing files](#changing-files).
 
+### Check a project for weaknesses
+```bash
+python -m nova_intelligence --defend C:\Users\you\code\shop
+```
+
+NOVA looks through the code in one project of yours, and nowhere else. No model is used, so the same code always gives the same result. It asks once before it reads the folder. Nothing in the project is run or attacked, and nothing is sent anywhere.
+
+| It finds | NOVA can fix it |
+|---|---|
+| Certificate checks switched off (`verify=False` and similar) | Usually |
+| `yaml.load` that can run hidden code | Usually |
+| Flask's debug mode switched on | Yes |
+| Passwords and keys in any text file, shown only by file and line | No |
+| Data loaded with `pickle` | No |
+| Text run with `eval` or `exec` | No |
+| Commands and database queries put together from text | No |
+| Temporary file names another program could take | No |
+
+- **You approve each fix** after seeing every changed line. NOVA keeps a copy, and `--undo` puts it back.
+- **FIXED means the same check passes now**, while it still catches a test case with the weakness. It doesn't mean the program still works, so run your own tests. Turning certificate checks back on, for example, breaks a connection that relied on a bad certificate.
+- **It is a first look, not a security review.** Except for keys, it checks only Python. It can miss weaknesses and report harmless code. Made-up keys listed in `tests/fake_keys.txt` are left out, as in [the key check](#check-for-keys).
+- **It leaves out** names that start with a dot, such as `.env`, and folders such as `node_modules` and `venv`. It lists every other file it couldn't check.
+- It ends with exit code 0 if nothing is left, 1 if something is or it stopped, and 2 for an error.
+
 ### Test a Python file
 ```bash
 python -m nova_intelligence --test C:\Users\you\code\prices.py --folder C:\Users\you\code
