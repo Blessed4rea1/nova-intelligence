@@ -45,11 +45,11 @@ import argparse
 import contextlib
 import getpass
 import os
-import re
 import sqlite3
 import statistics
 import sys
 import time
+import unicodedata
 import uuid
 from collections import Counter
 
@@ -219,13 +219,15 @@ def run_task(runtime, authority, task):
 
 
 def printable(text):
-    """Without control characters, which could change what the terminal shows."""
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", text)
+    """Without characters that can't be seen. They could change what the terminal shows, or
+    hide text in an answer that someone copies. Some languages and emoji need the two kept."""
+    return "".join(c for c in text if c in "\n\t\u200c\u200d"
+                   or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co"))
 
 
 def present(result):
     if not result.success:
-        print("Not done: {} ({})".format(result.error_message, result.error_code))
+        print("Not done: {} ({})".format(printable(result.error_message), result.error_code))
         if result.error_code in HINTS:
             print(HINTS[result.error_code])
         return 1
@@ -855,7 +857,7 @@ def main(argv=None, ask=input, provider=None):
         return 1
     except (Problem, ToolRefused, ALIAClientError, RuntimeError, OSError,
             sqlite3.DatabaseError) as exc:
-        print("error: {}".format(exc), file=sys.stderr)
+        print("error: {}".format(printable(str(exc))), file=sys.stderr)
         return 2
 
 

@@ -174,6 +174,8 @@ NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do
 [docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
 ## Orchestration security boundary
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) lists what could go wrong, what stops it, which tests prove it, and what nothing here stops. `tests/test_attacks.py` runs every command that uses a model, with one that says whatever an attacker wants.
+
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
 - **The agent registry is sealed** after the runtime is composed, so nothing can register a zero-permission agent later.
 - **Provider permissions can't be downgraded.** Declarations are unioned across the class hierarchy, and any provider with a non-loopback `base_url` needs `llm:cloud`. The router no longer exposes raw provider objects.
