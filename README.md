@@ -173,6 +173,22 @@ NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do
 
 [docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
+### Check NOVA's records
+```bash
+python -m nova_intelligence --verify --data FOLDER
+```
+
+This checks every record NOVA keeps in a folder, then lists what it did: how many steps, how many you approved, and the newest ten. It changes nothing and uses no model. The exit code is 0 if everything passed, 1 if something is wrong or there is nothing to check, and 2 if it could not run.
+
+| Record | What is checked |
+|---|---|
+| Task log, CIE and router | No entry was changed, added or removed. CIE's settings, and which one is in use, match its log |
+| Memory | The file is not damaged. A note changed by another program would not show |
+| Backups of changed files | Each still matches its fingerprint |
+| Reviewed programs | The file can be read. A change by another program would not show |
+
+It does not cover CIE's performance measurements. Someone who can rewrite both a log and its `.audit-head` file, or who deletes both, can hide it, so keep a copy off this computer.
+
 ### Check for keys
 ```bash
 python -m nova_intelligence.key_check

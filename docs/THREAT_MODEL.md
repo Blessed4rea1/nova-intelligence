@@ -40,7 +40,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Private text reaches a cloud model | The command has no cloud model. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys | `test_guardian_critic`, `test_provider_router`, `test_status` |
 | Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_task_log` |
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
-| The records are edited | A hash chain with its end stored outside the database | `test_task_log`, `test_cie_integrity` |
+| The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
 | New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test | `test_attacks.TestCode` |
@@ -58,7 +58,6 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 ## Still to do in Milestone 5
 
-- One command that verifies every record NOVA keeps
 - Backup of NOVA's own data, with a restore drill
 - Personal and commercial data kept apart
 - Sign-in, when the dashboard arrives in Milestone 6
