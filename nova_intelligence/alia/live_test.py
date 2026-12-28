@@ -23,10 +23,10 @@ from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.providers import OllamaProvider, ProviderRouter
 
 from .client import ALIAAuthenticationError, ALIAHTTPClient
-from .process import ALIAProcessError, ALIAProcessManager
-from .sandbox import DEFAULT_MODEL, DEFAULT_PORT, SandboxPaths, SandboxSafetyError
+from .process import ALIAProcessError
+from .sandbox import DEFAULT_MODEL, DEFAULT_PORT, SandboxSafetyError
+from .session import SANDBOX, sandbox_manager
 
-NOVA_ROOT = Path(__file__).resolve().parents[2]
 CHAT_TIMEOUT = 240.0  # ALIA gives the model 180 seconds
 QUESTION = [{"role": "user", "content": "Reply with one short sentence: are you working?"}]
 
@@ -74,15 +74,6 @@ class LiveTest:
         body = json.dumps({"messages": QUESTION}).encode()
         return client._request("/api/chat", "POST", body, {"Content-Type": "application/json"})[0]
 
-    def stop(self):
-        """Stop ALIA and wait for its port. On Windows its real process can
-        outlive the virtual environment's launcher for a moment."""
-        self.manager.stop()
-        deadline = time.monotonic() + 10
-        while not self.manager._port_available():
-            expect(time.monotonic() < deadline, "ALIA is still running after stop")
-            time.sleep(0.1)
-
     # ---- checks, in order ---------------------------------------------------
     def starts(self):
         self.manager.start()
@@ -129,7 +120,7 @@ class LiveTest:
     def fails_cleanly_when_off(self):
         self.client = self.new_client()
         self.client.login()
-        self.stop()
+        self.manager.stop()
         result = self.ask(self.client)
         expect(result.error_code == "ALIA_REQUEST_FAILED", "got {}".format(result.error_code))
 
@@ -140,7 +131,7 @@ class LiveTest:
         self.client.close()
 
     def leaves_real_data_alone(self):
-        self.stop()
+        self.manager.stop()
         for path, before in zip(self.protected, self.before):
             expect(fingerprint(path) == before,
                    "{} changed during the test. If your real ALIA was open, close it and "
@@ -190,14 +181,12 @@ def main(argv=None):
                                      description="Live check of the ALIA sandbox.")
     parser.add_argument("--alia", required=True, type=Path, help="your ALIA project folder")
     parser.add_argument("--python", type=Path, help="ALIA's Python (default: its .venv313)")
-    parser.add_argument("--sandbox", default="first-start",
+    parser.add_argument("--sandbox", default=SANDBOX,
                         help="folder name inside .sandbox; a new name sets up a new password")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args(argv)
-    python = args.python or args.alia / ".venv313" / "Scripts" / "python.exe"
     try:
-        paths = SandboxPaths.create(NOVA_ROOT, args.alia, NOVA_ROOT / ".sandbox" / args.sandbox)
-        manager = ALIAProcessManager(paths, python, port=args.port, startup_timeout=60.0)
+        manager = sandbox_manager(args.alia, args.python, args.sandbox, args.port)
         if not manager._password_is_configured():
             print("This sandbox has no password yet. Choose one (at least 12 characters).")
             manager.provision_password()

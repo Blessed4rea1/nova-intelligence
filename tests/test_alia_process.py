@@ -356,8 +356,8 @@ class TestALIAProcessManager(unittest.TestCase):
             "_healthy",
             return_value=True,
         ), patch(
-            "nova_intelligence.alia.process.subprocess.Popen",
-            return_value=process,
+            "nova_intelligence.alia.process._start_tied_to_nova",
+            return_value=(process, None),
         ) as popen:
             url = self.manager.start()
 
@@ -390,8 +390,8 @@ class TestALIAProcessManager(unittest.TestCase):
             "_port_available",
             return_value=True,
         ), patch(
-            "nova_intelligence.alia.process.subprocess.Popen",
-            return_value=process,
+            "nova_intelligence.alia.process._start_tied_to_nova",
+            return_value=(process, None),
         ):
             with self.assertRaises(ALIAProcessError):
                 self.manager.start()

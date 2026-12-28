@@ -47,7 +47,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). `planner` is used only by `--do`. It can't use a cloud model, `reviewed-code` or ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with `--read` (see below). `planner` is used only by `--do`. It can't use a cloud model, `reviewed-code` or, except with `--alia`, ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. It must run on this computer. Ollama can also offer models that run on its own servers. NOVA asks Ollama about the model before every request, and sends nothing to one of those (`PROVIDER_NOT_LOCAL`).
@@ -157,6 +157,21 @@ NOVA suggests the steps, waits for you, then runs them one at a time and shows e
 - **The job stops** at the first step that fails or finds nothing, and when a check proves an answer wrong. Earlier answers stay on screen. Ctrl+C also stops it. It can't be continued later, because that would mean saving your text.
 - **The last answer builds on the others**, so a mistake in one can carry through. Read them all. NOVA names the steps that no check applies to.
 - **At most five steps**, counting each file and page. Long text is cut to the parts that share the most words with the step, and NOVA says so. Tables and code are never cut: the job stops instead.
+
+### Talk to ALIA
+```bash
+python -m nova_intelligence "Suggest a name for my project" --alia C:\path\to\ALIA
+```
+
+NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do), asks for its password at a hidden prompt, and passes on your questions until you press Enter alone. Then it logs out and stops ALIA. If NOVA is closed or killed, Windows ends ALIA with it.
+
+- **It isn't your own ALIA.** The sandbox has its own database, so it doesn't know what your ALIA remembers. NOVA never opens that database.
+- **Your password** is not shown, saved, logged or accepted on the command line. Set it up once with `python -m nova_intelligence.alia.live_test --alia C:\path\to\ALIA`.
+- **ALIA's memory commands**, such as "Remember that…", are refused here.
+- **If ALIA stops or gets stuck**, NOVA starts it again and tells you. It does not repeat your question, because ALIA may already have acted on it. If only the login expired, NOVA logs in again and sends the question, since ALIA had refused it.
+- NOVA checks before every question that ALIA's model runs on this computer. The sandbox always uses `qwen2.5-coder:3b`.
+
+[docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
 ## Orchestration security boundary
 - **Permissions come from policy, never from the caller.** `ContextAuthority` maps principals to permissions and HMAC-seals every `ExecutionContext` it issues. The runtime rejects hand-built contexts, contexts from another authority, and sealed contexts with edited fields (`CONTEXT_NOT_ISSUED`). With no authority, the runtime denies everything.
