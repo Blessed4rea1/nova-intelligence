@@ -25,9 +25,11 @@
   <header>
     <strong>NOVA</strong>
     <span id="space"></span>
+    <button id="needs" hidden>NOVA needs your answer</button>
     <button id="leave" class="quiet">Sign out</button>
   </header>
   <nav id="pages" aria-label="Pages">
+    <button data-page="ask">Ask</button>
     <button data-page="health">Health</button>
     <button data-page="activity">Activity</button>
     <button data-page="records">Records</button>
@@ -46,6 +48,32 @@
       <button data-show="cloud">Cloud model</button>
     </div>
     <div id="content"></div>
+    <section id="talking" hidden>
+      <div id="talk" role="log" aria-label="Conversation"></div>
+      <p id="working" class="soft" role="status"></p>
+      <div id="question" aria-live="assertive"></div>
+      <form id="ask">
+        <label for="kind">What should NOVA use?</label>
+        <select id="kind">
+          <option value="ask">Just the question</option>
+          <option value="read">A file</option>
+          <option value="web">A web page</option>
+          <option value="recall">What NOVA remembers</option>
+        </select>
+        <div id="about-part" hidden>
+          <label id="about-label" for="about"></label>
+          <input id="about" autocomplete="off" spellcheck="false" maxlength="2000">
+          <p id="about-note" class="soft"></p>
+        </div>
+        <label for="request">Your question</label>
+        <textarea id="request" rows="4" maxlength="8000"></textarea>
+        <div class="buttons">
+          <button id="send">Ask</button>
+          <button id="fresh" type="button" class="quiet">New conversation</button>
+        </div>
+        <p id="ask-note" class="note" role="alert"></p>
+      </form>
+    </section>
     <div id="turn" hidden>
       <button id="newer" class="quiet">Newer</button>
       <button id="older" class="quiet">Older</button>

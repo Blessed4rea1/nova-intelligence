@@ -121,6 +121,11 @@ class SignIn:
                 self._session[3] = now
             return True
 
+    def holds(self, cookie):
+        """Whether this is still the present sign-in, for one that ``allows`` just let in."""
+        with self._lock:
+            return self._session is not None and hmac.compare_digest(self._session[0], cookie)
+
     def sign_out(self):
         with self._lock:
             self._session = None
