@@ -27,8 +27,9 @@ from .spaces import COPIES, DEVELOPMENT, NAMES, copy as this_copy
 LOGS = (records.TASKS, *(file for _, file in records.CIE_LOGS))
 SETTINGS = ("nova_programs.json", records.REVIEWED)
 LIST = "backup.json"
+USAGE = "nova_usage.db"  # only counts, so that a cloud provider's daily limit goes on
 # The only names a backup may hold, so a changed one can't write anywhere else.
-NAME = re.compile(r"nova_(?:tasks|router|cie|memory)\.db"
+NAME = re.compile(r"nova_(?:tasks|router|cie|memory|usage)\.db"
                   r"|nova_(?:tasks|router|cie)\.db(?:\.[A-Za-z0-9-]+)*\.audit-head"
                   r"|nova_programs(?:_reviewed)?\.json"
                   r"|\.nova-backups/(?:\.gitignore|\d{8}-\d{6}-[0-9a-f]{6}\.(?:bak|json))")
@@ -138,8 +139,9 @@ def back_up(data, to, space=None):
         for name in LOGS:
             if os.path.exists(os.path.join(data, name)):
                 _copy_log(os.path.join(data, name), os.path.join(staged, name))
-        if os.path.exists(os.path.join(data, records.MEMORY)):
-            _snapshot(os.path.join(data, records.MEMORY), os.path.join(staged, records.MEMORY))
+        for name in (records.MEMORY, USAGE):
+            if os.path.exists(os.path.join(data, name)):
+                _snapshot(os.path.join(data, name), os.path.join(staged, name))
         for name in _other_files(data):
             _write(staged, name, _read(os.path.join(data, *name.split("/"))))
         files = {}

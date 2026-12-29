@@ -18,7 +18,7 @@ from unittest import mock
 
 import nova_intelligence
 from nova_intelligence import __main__ as nova
-from nova_intelligence import backup, key_check, releases, spaces
+from nova_intelligence import backup, key_check, offsite, releases, spaces
 from nova_intelligence.dashboard import server
 from nova_intelligence.orchestration import Memories
 from tests.test_ask import AskBase, Local
@@ -106,11 +106,12 @@ class ReleaseBase(AskBase):
         return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(self.home).rglob("*") if p.is_file()
                 and not {"backups", ".compiled"} & {*p.parts} and p.parent.name not in WITH_LOGS}
 
-    def python(self, *args, cwd=None):
+    def python(self, *args, cwd=None, module=None):
         """NOVA as a program of its own, for a user whose home is the test's."""
         env = {k: os.environ[k] for k in ("SystemRoot", "PATH", "TEMP", "TMP") if k in os.environ}
         env.update(USERPROFILE=self.user, HOME=self.user)
-        done = subprocess.run([sys.executable, "-m", "nova_intelligence", *args],
+        done = subprocess.run([sys.executable, "-m", "nova_intelligence" + (
+            "." + module if module else ""), *args],
                               cwd=cwd or PACKAGE.parent, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.out, self.err = (x.decode().replace("\r\n", "\n") for x in (done.stdout, done.stderr))
@@ -503,6 +504,17 @@ class TestRunning(ReleaseBase):
         self.assertEqual(list(Path(self.home, "releases", "0.2.0").rglob("__pycache__")), [])
         self.assertEqual(self.python("--alia", self.user, "hi", "--env", "testing"), 2)
         self.assertIn("ALIA works only from NOVA's project folder", self.err)
+
+    def test_its_encrypted_backup_uses_the_release_too(self):
+        self.use("0.1.0")
+        with spaces.using("testing"):
+            offsite.set_up("testing", self.data, "a long made-up one")
+        command = ("run", "--env", "testing")
+        self.assertEqual(self.python(*command, module="offsite"), 0, self.err)
+        self.assertEqual(len(list(Path(self.data).glob("nova-testing-*"))), 1)
+        (self.to_spoil("0.1.0") / "nova_intelligence" / "health.py").write_text("")
+        self.assertEqual(self.python(*command, module="offsite"), 2)
+        self.assertIn("release 0.1.0 is damaged", self.err)
 
     def test_never_other_code_instead(self):
         self.use("0.1.0")

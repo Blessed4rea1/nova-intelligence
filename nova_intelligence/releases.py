@@ -268,7 +268,7 @@ def _install(copy, found):
     durable.replace(staged, path)
 
 
-def hand_over(copy, argv):
+def hand_over(copy, argv, module=PACKAGE):
     """If the copy runs another release than this code, run that one, and never return."""
     if copy not in COPIES:
         return
@@ -282,7 +282,7 @@ def hand_over(copy, argv):
     sys.path[0] = path  # was the current folder, which may hold NOVA's project
     if argv is not None:
         sys.argv[1:] = argv
-    runpy.run_module(PACKAGE, run_name="__main__", alter_sys=True)
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
     raise SystemExit(0)
 
 

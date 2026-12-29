@@ -48,6 +48,8 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
+| This computer is lost, stolen or broken, and the backups with it | `offsite` keeps encrypted backups in a folder you choose elsewhere, on a schedule if you want. Each is restored and checked first, then read back and decrypted | `test_offsite` |
+| Someone else reads or changes a backup kept elsewhere | It is encrypted with AES-256-GCM by Windows, with a key made from your password by scrypt. Any change makes it refuse to open | `test_offsite` |
 | Trying something out changes or shows your real data | Development, testing and production each have their own data, password, records and spaces. A command that names a folder of another copy is refused before anything is opened, and links are followed first. A backup of testing or production goes back only to its own copy | `test_copies` |
 | Work on NOVA, or a bad update, breaks production or its data | Production runs a numbered release, never the project's code, and only one that testing used. An update makes a backup and tries the release on a throwaway copy first. `back` returns to the release before, with the data from before if needed | `test_releases` |
 | A release is changed or damaged | Every file is checked against its fingerprint each time it starts. If one differs, NOVA refuses to run. Someone who can change both can hide it | `test_releases` |
@@ -126,7 +128,7 @@ All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_acti
 - **Hostile code inside ALIA** is not contained.
 - **Unusual secrets.** NOVA recognises common shapes of keys, not every one.
 - **Reaching across spaces on purpose.** They share one Windows account. A program you approve with `--use`, a Git project whose settings point elsewhere, and the `key_check` and `cie` commands are not held to one space.
-- **Someone at your unlocked computer.** NOVA's notes, `nova_memory.db` and backups are not encrypted.
+- **Someone at your unlocked computer.** NOVA's notes, `nova_memory.db` and ordinary backups are not encrypted. The encrypted backups can be made, but not read, without the password. The key for them can be used by any program running as you.
 - **Unknown faults** in Windows, Python, Git or Ollama.
 
 ## Still to do

@@ -366,8 +366,8 @@ class TestCode(unittest.TestCase):
             "importlib": "code", "code": "code"}
     # They can't do any of that by themselves. Look at what a module offers before adding it.
     HARMLESS = set(
-        "__future__ abc argparse ast builtins codecs collections contextlib copy csv dataclasses "
-        "datetime decimal difflib enum errno fcntl getpass glob hashlib hmac html.parser "
+        "__future__ abc argparse ast base64 binascii builtins codecs collections contextlib copy csv dataclasses "
+        "datetime decimal difflib enum errno fcntl functools getpass glob hashlib hmac html.escape html.parser "
         "http.HTTPStatus http.cookiejar io ipaddress json math msvcrt nova_intelligence os pathlib queue random re tarfile "
         "secrets shutil sqlite3 stat statistics symtable sys tempfile threading time types typing "
         "unicodedata unittest urllib.error urllib.parse uuid zipfile zlib".split())
@@ -380,8 +380,10 @@ class TestCode(unittest.TestCase):
         "alia/launcher.py": {"code"},
         "alia/process.py": {"network", "programs", "windows"},
         "cie/durable.py": {"windows"},
+        "crypt.py": {"windows"},
         "dashboard/server.py": {"network", "programs"},  # it opens your browser
         "key_check.py": {"programs"},
+        "offsite.py": {"programs"},  # it tells Windows when to make the backups
         "orchestration/changes.py": {"windows"},
         "orchestration/commands.py": {"programs", "windows"},
         "orchestration/defence.py": {"programs"},

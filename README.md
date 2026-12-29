@@ -298,7 +298,7 @@ python -m nova_intelligence.releases back --env production
 - **Stop that copy's dashboard first.** NOVA refuses to update a copy while its dashboard is open.
 - **If your work in the project folder breaks NOVA itself**, start from a release: go to `.nova\releases\0.1.0` in your user folder and use the same commands there.
 
-The backups are in `.nova\production\backups` and `.nova\testing\backups`, on the same drive and not encrypted. NOVA never deletes them, nor old releases. They leave out what [`--backup`](#back-up-novas-data) leaves out, the dashboard password, the log of commands and `spaces.json`, none of which an update changes. `--alia` works only from the project folder, not from a release. Like every fingerprint here, these show damage, but someone who can change both a file and its fingerprint can hide it.
+The backups are in `.nova\production\backups` and `.nova\testing\backups`, on the same drive and not encrypted, so also keep [encrypted ones](#keep-encrypted-backups-off-this-computer) elsewhere. NOVA never deletes them, nor old releases. They leave out what [`--backup`](#back-up-novas-data) leaves out, the dashboard password, the log of commands and `spaces.json`, none of which an update changes. `--alia` works only from the project folder, not from a release. Like every fingerprint here, these show damage, but someone who can change both a file and its fingerprint can hide it.
 
 ### Build a release on GitHub
 GitHub can run all the tests on a clean computer and build the release only if they pass. It never does so by itself:
@@ -365,17 +365,44 @@ python -m nova_intelligence --backup E:\backups --data FOLDER
 python -m nova_intelligence --restore E:\backups\nova-backup-20261228-153000 --data NEW_FOLDER
 ```
 
-`--backup` copies NOVA's data into a new, dated folder inside the one you name. It covers the task log, CIE, the router, memory, earlier versions of changed files, and your MCP program settings. You can run it while NOVA is working.
+`--backup` copies NOVA's data into a new, dated folder inside the one you name. It covers the task log, CIE, the router, memory, earlier versions of changed files, your MCP program settings, and the daily count for cloud models. You can run it while NOVA is working.
 
 - **Each backup is tested before it counts.** NOVA restores it into a throwaway folder, checks every record, adds an entry to each log there, then deletes that folder. If anything fails, no backup is kept.
 - **Records that fail `--verify` are not backed up.** Copy that folder by hand, so the evidence stays as it is.
 - **Your data is only read.** A backup never replaces an older one, and you decide when to delete one.
 - **It is not encrypted.** It can hold your notes and earlier versions of your files, so keep it somewhere private. Notes you delete later stay in older backups.
-- **Keep one off this computer.** NOVA tells you if the backup is on the same drive as its data.
+- **Keep one off this computer**, for example an [encrypted one](#keep-encrypted-backups-off-this-computer). NOVA tells you if the backup is on the same drive as its data.
 
 `--restore` checks each file's fingerprint, then every record, and puts them in the folder named with `--data`. That folder must not exist yet, so nothing is overwritten. NOVA goes on from the day of the backup, and anything newer is missing. Use the restored folder by giving it as `--data`.
 
 Neither uses a model or asks for a code: you type the command and the folder yourself. ALIA's sandbox is not included, because it can be set up again. The exit code is 0 if it worked and 2 if it did not.
+
+### Keep encrypted backups off this computer
+```bash
+python -m nova_intelligence.offsite setup --env production --to FOLDER
+python -m nova_intelligence.offsite run --env production
+python -m nova_intelligence.offsite check FILE
+python -m nova_intelligence.offsite schedule --env production --at 19:00
+```
+
+`FOLDER` can be on another drive, or a folder that Google Drive or OneDrive copies to the internet. Nothing is set up or scheduled until you use these commands.
+
+- **`setup`** asks you to choose a password. **Without it nobody can open these backups, not even you.** Keep it somewhere other than this computer, such as a password manager.
+- **`run`** makes the backup now, and puts it in the folder as one encrypted file. It holds an ordinary [backup](#back-up-novas-data), which was restored and checked first, and the copy's settings: the log of commands, the dashboard's password hash, the list of spaces and which release it uses. The file is read back and decrypted before it counts.
+- **`check FILE`** asks for the password, opens the file in a throwaway folder and restores it there. Do this after the first backup, and now and then, on another computer if you can.
+- **`schedule`** has Windows do `run` every day, as you and without a window, while you are signed in. If the computer was off or asleep, it runs once you are back. `unschedule` stops it. If you move the project folder, do both again.
+- **Personal and commercial data go in separate files.** If one fails, the others are still made.
+- **Old files are never deleted**, so delete them yourself when there are too many. Notes you delete later stay in older files.
+
+To get your data back, on this computer or another Windows computer with NOVA:
+
+```bash
+python -m nova_intelligence.offsite open FILE --to NEW_FOLDER
+```
+
+It asks for the password, puts everything in the new folder, and shows the `--restore` command for the data. The settings are in `NEW_FOLDER\settings`, for you to copy back if you want them. The new folder is not encrypted, so delete it afterwards.
+
+The encryption is AES-256 in GCM mode, done by Windows, with a key made from your password by scrypt. NOVA keeps the key so that the schedule needs no password, encrypted for your Windows account. The date and the names of the copy and space can be seen in a file's name. Leave out `--env` to back up development, and name its folder with `--data` at `setup`.
 
 ### Check for keys
 ```bash
