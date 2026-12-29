@@ -241,7 +241,7 @@ The box that asks for your approval shows every changed line, the tests, the com
 - **Improvement asks both versions the same questions again**, which takes a few seconds the first time. They are made-up messages or fixed examples, so real use can differ. CIE's own notes on what it tried are not protected by a hash chain, as [explained below](#check-novas-records).
 - **"Last backup" is only what NOVA recorded.** It can't tell whether you still have that backup.
 
-- **Only this computer can open it**, at `http://127.0.0.1:8642/`. The name `localhost` is refused on purpose. It isn't available on your phone, but it fits a small window.
+- **Only this computer can open it**, at `http://127.0.0.1:8642/`, or [another number](#keep-development-testing-and-production-apart) for the other copies. The name `localhost` is refused on purpose. It isn't available on your phone, but it fits a small window.
 - **If NOVA says its address is taken**, another NOVA may be showing the dashboard. If not, some other program is using the address, so don't type your password there.
 - **You are signed out** after 30 minutes without use, after 12 hours, or when you sign in somewhere else. After five wrong passwords you have to wait, 15 seconds at first and up to 5 minutes. Starting the dashboard again ends the wait.
 - **If you forget the password**, delete `.nova\dashboard.json` in your user folder and choose a new one. That file holds only a scrambled form of it, and backups leave it out.
@@ -249,6 +249,34 @@ The box that asks for your approval shows every changed line, the tests, the com
 - With `--data FOLDER` or `--space NAME`, it shows that folder or space, and only that one.
 
 The sign-in keeps out websites and other Windows accounts. It doesn't keep out someone using your own Windows account, or a program running as you. See the [threat model](docs/THREAT_MODEL.md#the-dashboard).
+
+### Keep development, testing and production apart
+```bash
+python -m nova_intelligence --dashboard --env production
+```
+
+There are three copies of NOVA, so that trying something out can't touch your real notes and records:
+
+| Copy | For | Where it keeps its data | Dashboard |
+|---|---|---|---|
+| `development` | Working on NOVA itself. You get it without `--env` | The current folder, or `--data` | `http://127.0.0.1:8642/` |
+| `testing` | Trying a new version, with made-up data | `.nova\testing\data` in your user folder | `http://127.0.0.1:8643/` |
+| `production` | Your real work | `.nova\production\data` in your user folder | `http://127.0.0.1:8644/` |
+
+- **Each has its own** notes, records, dashboard password, log of commands and [spaces](#keep-personal-and-commercial-work-apart). NOVA makes the folder the first time you use a copy. For testing and production, `spaces.json` goes in the copy's own folder, such as `.nova\production\spaces.json`.
+- **No copy opens another's folders**, whichever way you name them, and that includes the folders of its spaces. If a copy's `spaces.json` has a mistake, no copy runs until you correct it.
+- **Once a copy exists, `--folder` can't be a folder that holds it**, such as your whole user folder. Name a smaller one.
+- **To start production with the data you have now**, back that up and restore it there. This copies it and leaves the original alone:
+
+```bash
+python -m nova_intelligence --backup E:\backups --data FOLDER
+python -m nova_intelligence --env production --restore E:\backups\nova-backup-20261229-153000
+```
+
+- **A backup of testing or production goes back only to its own copy**, so private data doesn't end up in a test, nor made-up data in your real work. Backups from before 30 December 2026 don't say which copy they are from, and count as development.
+- The page and each command that uses `--env` say which copy they are. All three run the same version of NOVA for now.
+
+This guards against mistakes. It is not a wall: whoever uses your Windows account can open all three. The separate `cie`, `routing`, `quality` and `key_check` commands know nothing of the copies and use the files you name, or the current folder. ALIA has one sandbox, which all copies share.
 
 ### Keep personal and commercial work apart
 ```bash
