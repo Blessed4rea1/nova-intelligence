@@ -15,10 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from nova_intelligence import command_log, health, history
 from nova_intelligence.dashboard.signin import SignIn
+from nova_intelligence.dashboard.work import KINDS, Busy, Desk
 
 HOST, PORT = "127.0.0.1", 8642
 COOKIE = "nova_dashboard"
 MAX_BODY, SECONDS = 4096, 10.0
+LONGER = {"/api/ask": 32768}  # more than NOVA takes, so that it can say so itself
+MAX_ABOUT = 2000
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page")
 FILES = {"/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/icon.svg": ("icon.svg", "image/svg+xml")}
@@ -49,9 +52,10 @@ class Dashboard(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # on Windows it would let another program share the port
 
-    def __init__(self, provider, data, space=None, port=PORT, signin=None):
+    def __init__(self, provider, data, space=None, port=PORT, signin=None, *, folders=None):
         self.provider, self.data, self.space = provider, data, space
         self.signin = signin or SignIn(self._record)
+        self.desk = Desk(provider, data, space, folders)
         self.files = {}
         for address, (name, kind) in FILES.items():
             with open(os.path.join(PAGE, name), "rb") as file:
@@ -64,6 +68,12 @@ class Dashboard(ThreadingHTTPServer):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def server_close(self):
+        super().server_close()
+        work = self.desk.close()
+        if work is not None and work.busy:  # so that it isn't cut off while writing its log
+            work.join()
 
     def handle_error(self, request, client_address):
         """A browser that hangs up is normal. Anything else is named, without its text."""
@@ -111,7 +121,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _answer(self, method):
         self.path = self.requestline.split()[1]  # as sent: newer Pythons shorten "//" to "/"
-        self.unread = MAX_BODY if method == "POST" else 0
+        self.limit = LONGER.get(self.path, MAX_BODY)
+        self.unread = self.limit if method == "POST" else 0
         try:
             self._check_sender(method)
             if method == "GET" and self.path in self.server.files:
@@ -167,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         if (self._one("Transfer-Encoding") is not None or size is None
                 or not re.fullmatch(r"[0-9]{1,6}", size)):
             raise Refused(411, "That request can't be used.")
-        if int(size) > MAX_BODY:
+        if int(size) > self.limit:
             raise Refused(413, "That is too long.")
         if self._one("Content-Type") != "application/json":
             raise Refused(415, "That request can't be used.")
@@ -184,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(cookies) != 1 or not self.server.signin.allows(
                 cookies[0], self._one("X-Nova-Token"), used=self._one("X-Nova-Auto") is None):
             raise Refused(401, "Sign in first.")
+        self.owner = cookies[0]
 
     def sign_in(self, body):
         password = body.get("password")
@@ -196,11 +208,13 @@ class Handler(BaseHTTPRequestHandler):
             wait = int(found) + 1
             raise Refused(429, "Too many wrong passwords. Try again in {} seconds.".format(wait),
                           Retry_After=str(wait))
+        self.server.desk.close()
         self._send(200, {"token": found[1]}, **{
             "Set-Cookie": "{}={}; Path=/; HttpOnly; SameSite=Strict".format(COOKIE, found[0])})
 
     def sign_out(self, body):
         self.server.signin.sign_out()
+        self.server.desk.close()
         self._send(200, {}, **{"Set-Cookie": "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
                                .format(COOKIE)})
 
@@ -221,10 +235,58 @@ class Handler(BaseHTTPRequestHandler):
     def cie(self, body):
         self._send(200, history.cie(self.server.data))
 
+    def ask(self, body):
+        kind, request, about = (body.get(name) for name in ("kind", "request", "about"))
+        if (set(body) != {"kind", "request", "about"} or not isinstance(kind, str)
+                or kind not in KINDS or not isinstance(request, str)
+                or (not isinstance(about, str) or len(about) > MAX_ABOUT if KINDS[kind]
+                    else about is not None)):
+            raise Refused(400, "That request can't be used.")
+        if not request.strip():
+            raise Refused(400, "Type a question first.")
+        if about is not None and not about.strip():
+            raise Refused(400, "Name the file or the address too.")
+        try:
+            work = self.server.desk.start(
+                self.owner, lambda: self.server.signin.holds(self.owner), kind, request, about)
+        except Busy:
+            raise Refused(409, BUSY) from None
+        if work is None:
+            raise Refused(401, "Sign in first.")
+        self._send(200, {"id": work})
+
+    def work(self, body):
+        work, after = body.get("id"), body.get("after")
+        if (set(body) != {"id", "after"} or not isinstance(work, (str, type(None)))
+                or type(after) is not int or not 0 <= after < 10 ** 9):
+            raise Refused(400, "That request can't be used.")
+        self._send(200, self.server.desk.look(self.owner, work, after))
+
+    def answer(self, body):
+        question, reply = body.get("question"), body.get("reply")
+        if set(body) != {"question", "reply"} or not isinstance(question, str) or not isinstance(
+                reply, str):
+            raise Refused(400, "That request can't be used.")
+        if not self.server.desk.answer(self.owner, question, reply):
+            raise Refused(409, "NOVA is no longer asking that.")
+        self._send(200, {})
+
+    def forget(self, body):
+        try:
+            self.server.desk.forget()
+        except Busy:
+            raise Refused(409, BUSY) from None
+        self._send(200, {})
+
+
+BUSY = "NOVA is still working on the last request."
+
 
 ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"): Handler.sign_out,
            ("GET", "/api/health"): Handler.health, ("POST", "/api/activity"): Handler.activity,
-           ("GET", "/api/records"): Handler.records, ("GET", "/api/cie"): Handler.cie}
+           ("GET", "/api/records"): Handler.records, ("GET", "/api/cie"): Handler.cie,
+           ("POST", "/api/ask"): Handler.ask, ("POST", "/api/work"): Handler.work,
+           ("POST", "/api/answer"): Handler.answer, ("POST", "/api/forget"): Handler.forget}
 
 
 def run(server):

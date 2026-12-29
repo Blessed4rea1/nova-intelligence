@@ -12,6 +12,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
+from types import SimpleNamespace
 
 from nova_intelligence import backup, command_log, health, records, spaces
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
@@ -106,6 +107,15 @@ class User:
         """Return what the user types. EOFError or KeyboardInterrupt stops the command."""
         raise NotImplementedError
 
+    def list_options(self, options):
+        """Show each name in ``options`` with what it is for."""
+        for name, about in options.items():
+            self.say("  {:<9} {}".format(name, about))
+
+    def pick(self, prompt, options):
+        """Return the user's choice from ``options``, "y" for the suggested one or "q"."""
+        return self.ask(prompt)
+
     def secret(self, prompt):
         """Like ``ask``, for a password. It must never be shown or kept."""
         raise NotImplementedError
@@ -113,6 +123,13 @@ class User:
     def approve(self, request):
         """Return True only if the user has just allowed this ApprovalRequest."""
         raise NotImplementedError
+
+    def earlier(self):
+        """What this conversation held so far, as ``(question, answer)`` pairs."""
+        return []
+
+    def answered(self, question, answer):
+        """The general assistant answered. A front end may keep it for ``earlier``."""
 
     def dashboard(self, args, provider):
         raise Problem("the dashboard can only be started in a terminal")
@@ -161,12 +178,12 @@ def choose(route, user):
     """
     user.say("Suggested agent: {}".format(route.agent) if route.agent
              else "I can't tell which agent fits. The likeliest come first.")
-    for name in route.options:
-        user.say("  {:<9} {}".format(name, AGENTS[name]))
+    user.list_options({name: AGENTS[name] for name in route.options})
     prompt = ("Type y to use {}, or another agent's name, or q to cancel: ".format(route.agent)
               if route.agent else "Type an agent's name, or q to cancel: ")
     for _ in range(CONFIRM_TRIES):
-        reply = user.ask(prompt).strip().lower()
+        reply = user.pick(prompt, {name: AGENTS[name] for name in (
+            *route.options, *AGENTS)}).strip().lower()
         if reply in ("q", "quit"):
             return None
         if reply in ("y", "yes") and route.agent:
@@ -177,10 +194,21 @@ def choose(route, user):
     return None
 
 
-def build_task(agent, request, material):
+def _size(text):
+    return len(text.encode("utf-8", "replace"))
+
+
+def build_task(agent, request, material, earlier=()):
     if agent == "llm":
         text = request if material is None else request + "\n\n" + material
-        task_input = {"messages": [{"role": "user", "content": text}]}
+        messages, room = [{"role": "user", "content": text}], MAX_INPUT_BYTES - _size(text)
+        for question, answer in reversed(earlier):  # the newest that fit
+            room -= _size(question) + _size(answer)
+            if room < 0:
+                break
+            messages[:0] = [{"role": "user", "content": question},
+                            {"role": "assistant", "content": answer}]
+        task_input = {"messages": messages}
     else:
         task_input = {"request": request}
         if material is not None:
@@ -891,13 +919,22 @@ def handle(args, user, provider):
         if agent is None:
             user.say("Cancelled. Nothing was run.")
             return 1
-        task = build_task(agent, request, material)
+        task = build_task(agent, request, material, user.earlier())
         try:
             runtime.record_route(route, agent, task.task_id)
         except sqlite3.Error as exc:  # learning is optional, the answer is not
             user.say("Your choice was not saved for CIE ({}).".format(type(exc).__name__))
         user.say("Running {}...".format(agent))
-        return present(run_task(runtime, authority, task, user), user)
+        result = run_task(runtime, authority, task, user)
+        if agent == "llm" and result.success:
+            user.answered(task.input["messages"][-1]["content"], result.output["response"])
+        return present(result, user)
+
+
+def options(**given):
+    """What ``run`` takes from a front end that has no command line."""
+    return SimpleNamespace(**{**dict.fromkeys(
+        (*COMMANDS, "request", "file", "folder", "data", "space")), **given})
 
 
 def run(args, user, provider):

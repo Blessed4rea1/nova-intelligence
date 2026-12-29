@@ -53,7 +53,8 @@ With --alia, NOVA starts the sandbox copy of ALIA, asks for its password, and pa
 your questions until you press Enter alone. Then it logs out and stops ALIA.
 
 With --dashboard, NOVA shows a page in your browser, on this computer only. You choose its
-password the first time. So far it shows whether NOVA is well.
+password the first time. It shows what NOVA did and whether it is well, and you can ask it
+things there. It may open files only in the folders you name with --folder.
 """
 
 import argparse
@@ -79,7 +80,7 @@ def show_dashboard(args, provider):
         signin.set_password(password)
         print("Saved. If you forget it, delete {} and choose a new one.".format(signin.path()))
     try:
-        found = server.Dashboard(provider, args.data, args.space)
+        found = server.Dashboard(provider, args.data, args.space, folders=args.folder)
     except OSError as exc:
         raise Problem("the dashboard can't use {}:{}. Another NOVA may be showing it. If not, "
                       "another program has taken its address, so don't type your password "
@@ -164,9 +165,9 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--dashboard", action="store_true",
                        help="show NOVA in your browser, on this computer only, after you sign in")
     parser.add_argument("--folder", action="append",
-                        help="where --read, --do, --edit, --undo and --test may look, or the "
-                             "Git project for --operate (default: the current folder). Repeat "
-                             "it for more")
+                        help="where --read, --do, --edit, --undo, --test and --dashboard may "
+                             "look, or the Git project for --operate (default: the current "
+                             "folder). Repeat it for more")
     parser.add_argument("--model", default="qwen2.5-coder:3b", help="a model Ollama has")
     parser.add_argument("--data", metavar="FOLDER",
                         help="where nova_tasks.db, nova_router.db, nova_memory.db and "

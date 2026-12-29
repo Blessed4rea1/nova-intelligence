@@ -206,12 +206,20 @@ This opens a page in your browser. The first time, you choose a password of at l
 
 | Page | What it shows |
 |---|---|
+| Ask | A conversation with NOVA. You can ask about a file, a web page or what NOVA remembers, and approve what it needs |
 | Health | The local model, the task log, the model's last answers, and room on the disk |
 | Activity | Every task, action, command and sign-in NOVA recorded, newest first. You can pick those you approved, those that were not done, or those meant for a cloud model |
 | Records | Whether every record passes its check, as with [`--verify`](#check-novas-records), and when the last backup was made |
 | Improvement | How the first version of each part CIE improves compares with the one in use, what was tried, and which versions were used |
 
-It only looks. You still ask, approve and read answers with the commands above, and CIE's versions change only with [its own commands](#usage).
+The other actions, such as `--edit`, `--test` and `--do`, still need the commands above, and CIE's versions change only with [its own commands](#usage).
+
+- **It follows the same rules as the commands.** NOVA suggests an agent and runs nothing until you choose one. Opening a file or a page shows you exactly which, and you type a new 4-digit code to allow it once. A wrong code refuses it, and so does no answer within 5 minutes.
+- **A button at the top tells you** when NOVA needs your answer while you look at another page.
+- **It opens files only in the folders you name** when you start it, such as `--dashboard --folder C:\docs`. Without `--folder` that is the current folder, or the space's own folders with `--space`.
+- **The general assistant (`llm`) sees the conversation so far**, as much as fits in 4,000 bytes. The other agents see only the question in front of them. Answers about files, pages and memories are not passed on.
+- **The conversation isn't saved.** It is gone when you sign out, start a new one or stop NOVA. The task log records that a task ran, not what it said.
+- **One thing at a time.** You can't stop a model in the middle of an answer yet, except by stopping the dashboard.
 
 - **Records hold no message text**, so Activity can't show your requests or the answers. If a log fails its check, nothing it says is shown.
 - **Improvement asks both versions the same questions again**, which takes a few seconds the first time. They are made-up messages or fixed examples, so real use can differ. CIE's own notes on what it tried are not protected by a hash chain, as [explained below](#check-novas-records).

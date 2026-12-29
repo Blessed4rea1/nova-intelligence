@@ -6,12 +6,18 @@ const EVERY = 60000;
 const STEP = 50;  // as many as NOVA sends at once
 const STATES = { ok: "Fine", look: "Look at this", problem: "Problem", nothing: "Nothing yet" };
 const PAGES = {
+  ask: { title: "Ask NOVA", show: showAsk },
   health: { title: "Health", show: showHealth },
   activity: { title: "Activity", show: showActivity },
   records: { title: "Records", show: showRecords },
   cie: { title: "Improvement", show: showCie },
 };
-let timer = null, page = "health", show = "all", skip = 0, asked = 0;
+const ABOUT = {
+  read: { label: "Which file?", note: "" },
+  web: { label: "Which web page?", note: "NOVA opens only this page and follows no links." },
+};
+let timer = null, page = "ask", show = "all", skip = 0, asked = 0;
+let visit = 0, work = { id: null, seen: 0, busy: false }, shown = null, following = null;
 
 class NotNow extends Error {}
 
@@ -40,6 +46,8 @@ function showSignIn(note) {
   clearInterval(timer);
   sessionStorage.removeItem(KEY);
   asked += 1;  // an answer still on its way is too late
+  visit += 1;
+  clearTalk();
   empty();
   $("summary").textContent = $("space").textContent = "";
   $("inside").hidden = true;
@@ -54,7 +62,7 @@ function showInside() {
   $("inside").hidden = false;
   clearInterval(timer);
   timer = setInterval(() => { if (!document.hidden && page === "health") look(true); }, EVERY);
-  turnTo("health");
+  turnTo("ask");
 }
 
 function make(tag, text, name) {
@@ -109,6 +117,155 @@ async function showHealth(auto) {
     $("content").replaceChildren(parts(found.parts));
     return problems(found.parts) + " at " + clock(found.at * 1000) + ".";
   };
+}
+
+async function showAsk() {
+  const sent = work.id;
+  const found = await call("POST", "/api/work", { id: sent, after: work.seen }, true);
+  return () => {
+    $("space").textContent = found.space ? found.space + " space" : "";
+    ABOUT.read.note = "NOVA can open files in: " + found.folders.join(", ")
+      + ". To change that, start the dashboard with --folder.";
+    $("talking").hidden = false;
+    $("again").hidden = true;
+    chooseKind();
+    drawWork(found, sent);
+    follow();
+    return "NOVA uses the model on this computer. It can be wrong. The conversation is not saved.";
+  };
+}
+
+function chooseKind() {
+  const about = ABOUT[$("kind").value];
+  $("about-part").hidden = !about;
+  $("about-label").textContent = about ? about.label : "";
+  $("about-note").textContent = about ? about.note : "";
+}
+
+function clearTalk() {
+  work = { id: null, seen: 0, busy: false };
+  $("talk").replaceChildren();
+  $("ask-note").textContent = $("request").value = $("about").value = "";
+  drawState(null);
+}
+
+function drawWork(found, sent) {
+  if (sent !== work.id) return;  // something newer has begun since
+  if (found.id === null) {
+    work = { id: null, seen: 0, busy: false };
+  } else {
+    if (found.id !== work.id) {  // the page was loaded again, or this one has just begun
+      work = { id: found.id, seen: 0, busy: true };
+      $("talk").append(make("p", found.request, "mine"));
+    }
+    const fresh = found.lines.slice(Math.max(0, work.seen - (found.count - found.lines.length)));
+    $("talk").append(...fresh.map((line) => make("p", line.text.trim(), line.kind)));
+    if (fresh.length) $("working").scrollIntoView({ block: "nearest" });
+    work.seen = Math.max(work.seen, found.count);
+    work.busy = found.busy;
+  }
+  drawState(found.question || null);
+}
+
+function drawState(question) {
+  $("send").disabled = $("fresh").disabled = work.busy;
+  $("working").textContent = work.busy && !question ? "NOVA is working…" : "";
+  $("needs").hidden = !question || page === "ask";
+  document.title = question ? "Your answer is needed - NOVA" : "NOVA";
+  if ((question && question.id) === shown) return;  // or it would wipe what is being typed
+  shown = question && question.id;
+  $("question").replaceChildren(...(question ? [QUESTIONS[question.kind](question)] : []));
+  if (question) $("question").scrollIntoView({ block: "nearest" });
+}
+
+const QUESTIONS = {
+  approve(question) {
+    const box = make("section");
+    const form = make("form"), label = make("label", "To allow this once, type "), code = make("input");
+    const buttons = make("div", undefined, "buttons"), no = make("button", "Refuse", "quiet");
+    label.append(make("span", question.code, "code"));
+    label.htmlFor = code.id = "code";
+    code.autocomplete = "off";
+    code.inputMode = "numeric";
+    code.maxLength = 4;
+    code.required = true;
+    no.type = "button";
+    no.addEventListener("click", () => reply(question, ""));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      reply(question, code.value.trim());
+    });
+    buttons.append(make("button", "Allow once"), no);
+    form.append(label, code, buttons, make("p", "A wrong code refuses it, and so does no answer within 5 minutes.", "soft"));
+    box.append(make("h2", "NOVA asks for your approval"), make("p", question.text, "exact"), form);
+    return box;
+  },
+  pick(question) {
+    const box = make("section"), choices = make("div", undefined, "choices");
+    choices.append(...question.options.map((option) => {
+      const button = make("button", option.name + ": " + option.about, "quiet");
+      button.addEventListener("click", () => reply(question, option.name));
+      return button;
+    }));
+    const no = make("button", "Cancel", "quiet");
+    no.addEventListener("click", () => reply(question, "q"));
+    box.append(make("h2", question.text), choices, no);
+    return box;
+  },
+  ask(question) {
+    const box = make("section"), form = make("form"), label = make("label", question.text), text = make("input");
+    label.htmlFor = text.id = "reply";
+    text.autocomplete = "off";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      reply(question, text.value);
+    });
+    form.append(label, text, make("button", "Answer"));
+    box.append(form);
+    return box;
+  },
+};
+
+async function reply(question, text) {
+  const buttons = $("question").querySelectorAll("button");
+  for (const button of buttons) button.disabled = true;
+  const taken = await attempt(() => call("POST", "/api/answer", { question: question.id, reply: text }));
+  if (!taken) for (const button of buttons) button.disabled = false;
+  follow();
+}
+
+async function attempt(ask) {
+  const mine = visit;
+  $("ask-note").textContent = "";
+  try {
+    return await ask();
+  } catch (error) {
+    if (!(error instanceof NotNow)) throw error;
+    if (mine === visit) $("ask-note").textContent = error.message;
+    return null;
+  }
+}
+
+async function follow() {  // until the work ends, on whichever page
+  if (following === visit) return;
+  const mine = following = visit;
+  while (work.busy) {
+    let pause = 1000;
+    const sent = work.id;
+    try {
+      const found = await call("POST", "/api/work", { id: sent, after: work.seen }, true);
+      if (mine !== visit) return;
+      drawWork(found, sent);
+    } catch (error) {
+      if (!(error instanceof NotNow)) throw error;
+      if (mine !== visit) return;
+      $("working").textContent = error.message;
+      pause = 5000;
+    }
+    await new Promise((done) => setTimeout(done, pause));
+    if (mine !== visit) return;
+  }
+  following = null;
 }
 
 async function showRecords() {
@@ -210,7 +367,8 @@ async function showCie() {
 
 function empty() {
   $("content").replaceChildren();
-  $("shows").hidden = $("turn").hidden = true;
+  $("shows").hidden = $("turn").hidden = $("talking").hidden = true;
+  $("again").hidden = false;
 }
 
 function turnTo(name) {
@@ -223,6 +381,8 @@ function turnTo(name) {
     else button.removeAttribute("aria-current");
   }
   empty();
+  if (page === "ask") $("needs").hidden = true;
+  else $("needs").hidden = shown === null;
   look(false);
 }
 
@@ -265,6 +425,25 @@ $("sign-in").querySelector("form").addEventListener("submit", async (event) => {
 
 $("pages").addEventListener("click", (event) => {
   if (event.target.dataset.page) turnTo(event.target.dataset.page);
+});
+$("needs").addEventListener("click", () => turnTo("ask"));
+$("kind").addEventListener("change", chooseKind);
+$("ask").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const kind = $("kind").value, request = $("request").value;
+  $("send").disabled = true;
+  const found = await attempt(() => call("POST", "/api/ask", {
+    kind, request, about: ABOUT[kind] ? $("about").value : null }));
+  $("send").disabled = work.busy;
+  if (!found) return;
+  work = { id: found.id, seen: 0, busy: true };
+  $("talk").append(make("p", request, "mine"));
+  $("request").value = "";
+  drawState(null);
+  follow();
+});
+$("fresh").addEventListener("click", async () => {
+  if (await attempt(() => call("POST", "/api/forget", {}))) clearTalk();
 });
 $("shows").addEventListener("click", (event) => {
   if (!event.target.dataset.show) return;

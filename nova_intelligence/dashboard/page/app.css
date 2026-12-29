@@ -19,19 +19,20 @@ main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem; }
 
 #sign-in { max-width: 22rem; padding-top: 14vh; }
 form { display: grid; gap: .6rem; margin-top: 1.25rem; }
-input, button { font: inherit; min-height: 2.75rem; border-radius: 6px; }
-input { width: 100%; padding: 0 .75rem; border: 1px solid var(--soft); background: var(--card); color: inherit; }
+input, button, select, textarea { font: inherit; min-height: 2.75rem; border-radius: 6px; }
+input, select, textarea { width: 100%; padding: 0 .75rem; border: 1px solid var(--soft); background: var(--card); color: inherit; }
 button { padding: 0 1rem; border: 1px solid var(--main); background: var(--main); color: var(--on-main); cursor: pointer; }
 button.quiet { background: none; color: var(--main); }
 button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+textarea { padding: .6rem .75rem; resize: vertical; }
 .note { margin: 0; min-height: 1.5rem; color: var(--problem); }
 
 header { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); }
 #space { color: var(--soft); }
 #leave { margin-left: auto; }
 .title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-nav, #shows, #turn { display: flex; flex-wrap: wrap; gap: .5rem; }
+nav, #shows, #turn, .buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 nav { padding: .5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); }
 nav button, #shows button { background: none; color: var(--ink); border-color: transparent; }
 nav button[aria-current], #shows button[aria-pressed="true"] { border-color: var(--main); color: var(--main); font-weight: 600; }
@@ -52,6 +53,16 @@ p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 table { width: 100%; border-collapse: collapse; background: var(--card); font-variant-numeric: tabular-nums; }
 th, td { padding: .6rem .75rem; border: 1px solid var(--line); text-align: right; overflow-wrap: anywhere; }
 th:first-child { text-align: left; }
+#talk > * { margin: 0 0 .75rem; white-space: pre-wrap; }
+#talk .mine { margin: 1.5rem 0 1rem; padding: .75rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-weight: 600; }
+#question > section { margin: 1rem 0; padding: 1rem; background: var(--card); border: 2px solid var(--main); border-radius: 8px; }
+#question h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+.exact { margin: 0; max-height: 50vh; overflow: auto; font: .9rem/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code { font: 700 1.25rem Consolas, monospace; letter-spacing: .15em; }
+.choices { display: grid; gap: .5rem; margin: .75rem 0; }
+.choices button { text-align: left; padding: .5rem 1rem; }
+#ask { margin-top: 1.5rem; }
+#about-part { display: grid; gap: .6rem; }
 .state { font-weight: 600; }
 .ok { color: var(--ok); } .look { color: var(--look); } .problem { color: var(--problem); } .nothing { color: var(--soft); }
 @media (max-width: 34rem) { .list li { grid-template-columns: 1fr; } }
