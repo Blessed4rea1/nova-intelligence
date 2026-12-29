@@ -33,7 +33,12 @@ class _RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise ProviderProtocolError("Provider attempted an unexpected redirect")
 
 
-def post_json(url, payload, headers, timeout, use_environment_proxy=True):
+def get_json(url, timeout, use_environment_proxy=True):
+    """Like ``post_json``, but only asks and sends nothing."""
+    return post_json(url, None, {}, timeout, use_environment_proxy, method="GET")
+
+
+def post_json(url, payload, headers, timeout, use_environment_proxy=True, *, method="POST"):
     """Send a bounded JSON POST and return a decoded JSON object."""
 
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
@@ -108,14 +113,14 @@ def post_json(url, payload, headers, timeout, use_environment_proxy=True):
 
     request = urllib.request.Request(
         url,
-        data=body,
+        data=body if method == "POST" else None,
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
             "User-Agent": "NOVA-INTELLIGENCE/0.1",
             **headers,
         },
-        method="POST",
+        method=method,
     )
 
     if use_environment_proxy:

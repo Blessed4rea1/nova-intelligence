@@ -12,13 +12,28 @@ const PAGES = {
   records: { title: "Records", show: showRecords },
   cie: { title: "Improvement", show: showCie },
 };
-const ABOUT = {
-  read: { label: "Which file?", note: "" },
-  web: { label: "Which web page?", note: "NOVA opens only this page and follows no links." },
+// For each kind of work: the label of its small box and of its large one, if it has them.
+const FOLDER = "Which folder? Leave it empty for the first one below.";
+const KINDS = {
+  ask: { request: "Your question" },
+  read: { about: "Which file?", files: true, request: "Your question" },
+  web: { about: "Which web page?", note: "NOVA opens only this page and follows no links.", request: "Your question" },
+  recall: { request: "Your question" },
+  operate: { about: FOLDER, files: true, request: "Your question" },
+  do: { request: "The job, in your own words. Leave it empty to type the steps yourself." },
+  edit: { about: "Which file?", files: true, request: "What should change?" },
+  undo: { about: "Which change? Leave it empty for the newest.", note: "NOVA shows this after --undo when it changes a file, such as 20260102-030405-a1b2c3." },
+  test: { about: "Which Python file?", files: true, request: "What should be tested? You can leave it empty." },
+  defend: { about: FOLDER, files: true },
+  remember: { request: "What should NOVA remember, word for word?" },
+  memories: {},
+  forget: { about: "Which number?", note: "\u201cShow everything NOVA remembers\u201d lists the numbers. A forgotten memory can't be brought back." },
+  connect: { about: "Which program? Leave it empty to list them.", note: "Only programs you listed yourself in nova_programs.json can be used." },
+  use: { about: "Which program?", note: "You have to review a program before NOVA can use it.", request: "What should it do?" },
 };
 let timer = null, page = "ask", show = "all", skip = 0, asked = 0;
 const NO_WORK = { id: null, seen: 0, begun: false, busy: false };
-let visit = 0, work = NO_WORK, shown = null, following = null, listed = "";
+let folders = [], visit = 0, work = NO_WORK, shown = null, following = null, listed = "";
 
 class NotNow extends Error {}
 
@@ -125,24 +140,65 @@ async function showAsk() {
   const found = await call("POST", "/api/work", { id: sent, after: work.seen }, true);
   return () => {
     $("space").textContent = found.space ? found.space + " space" : "";
-    ABOUT.read.note = "NOVA can open files in: " + found.folders.join(", ")
-      + ". To change that, start the dashboard with --folder.";
+    folders = found.folders;
     $("talking").hidden = false;
     $("again").hidden = true;
     chooseKind();
     drawWork(found, sent);
     follow();
+    showModels();
     return "NOVA uses the model on this computer. It can be wrong. The conversation is not saved.";
   };
 }
 
 function chooseKind() {
-  const about = ABOUT[$("kind").value];
-  $("about-part").hidden = !about;
-  $("about-label").textContent = about ? about.label : "";
-  $("about-note").textContent = about ? about.note : "";
-  $("request-label").textContent = $("kind").value === "do"
-    ? "The job, in your own words. Leave it empty to type the steps yourself." : "Your question";
+  const kind = KINDS[$("kind").value];
+  $("about-part").hidden = !kind.about;
+  $("about-label").textContent = kind.about || "";
+  $("about-note").textContent = kind.files ? "NOVA can look in: " + folders.join(", ")
+    + ". To change that, start the dashboard with --folder." : kind.note || "";
+  $("request-part").hidden = !kind.request;
+  $("request-label").textContent = kind.request || "";
+}
+
+function drawModels(found) {
+  const names = found.models.includes(found.model) ? found.models : [found.model, ...found.models];
+  $("model").replaceChildren(...names.map((name) => {
+    const option = make("option", name);
+    option.value = name;
+    option.selected = name === found.model;
+    return option;
+  }));
+  $("model").disabled = found.models.length === 0;
+  $("model-note").textContent = found.note
+    || (found.models.includes(found.model) ? "" : "The one chosen now isn't on this computer.");
+}
+
+async function showModels() {
+  const mine = visit;
+  try {
+    const found = await call("GET", "/api/models", null, true);
+    if (mine === visit) drawModels(found);
+  } catch (error) {
+    if (!(error instanceof NotNow)) throw error;
+    if (mine === visit) $("model-note").textContent = error.message;
+  }
+}
+
+async function chooseModel() {
+  const mine = visit;
+  $("model").disabled = true;
+  let note = "";
+  try {
+    const found = await call("POST", "/api/model", { name: $("model").value });
+    note = "Everything you send from now on goes to " + found.model + ", until the dashboard stops.";
+  } catch (error) {
+    if (!(error instanceof NotNow)) throw error;
+    note = error.message;
+  }
+  if (mine !== visit) return;
+  await showModels();  // what is really in use now
+  if (mine === visit) $("model-note").textContent = note;
 }
 
 function clearTalk() {
@@ -463,13 +519,17 @@ $("pages").addEventListener("click", (event) => {
   if (event.target.dataset.page) turnTo(event.target.dataset.page);
 });
 $("needs").addEventListener("click", () => turnTo("ask"));
-$("kind").addEventListener("change", chooseKind);
+$("kind").addEventListener("change", () => {
+  $("about").value = "";  // a file's name is no use as a program's
+  chooseKind();
+});
+$("model").addEventListener("change", chooseModel);
 $("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const kind = $("kind").value, request = $("request").value;
+  const kind = $("kind").value, request = KINDS[kind].request ? $("request").value : "";
   $("send").disabled = true;
   const found = await attempt(() => call("POST", "/api/ask", {
-    kind, request, about: ABOUT[kind] ? $("about").value : null }));
+    kind, request, about: KINDS[kind].about ? $("about").value : "" }));
   $("send").disabled = false;
   if (!found) return;
   $("request").value = "";

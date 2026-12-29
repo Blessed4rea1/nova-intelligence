@@ -14,7 +14,7 @@ from .contracts import (
     ProviderProtocolError,
     validate_messages,
 )
-from .transport import MAX_TIMEOUT_SECONDS, post_json
+from .transport import MAX_TIMEOUT_SECONDS, get_json, post_json
 
 
 CHECK_SECONDS = 10.0  # reading a model's details takes no thinking
@@ -100,13 +100,32 @@ class OllamaProvider(ChatProvider):
         """
         found = post_json(self.base_url + "/api/show", {"model": self.model}, {},
                           min(self.timeout, CHECK_SECONDS), use_environment_proxy=False)
-        details = found.get("details")
-        # A remote model names its host, and has no file format of its own.
-        if (found.get("remote_host") or found.get("remote_model")
-                or self.model.lower().endswith((":cloud", "-cloud"))
-                or not isinstance(details, dict) or not details.get("format")):
+        if not self._runs_here(self.model, found):
             raise ProviderNotLocalError("The model does not run on this computer")
-        return details
+        return found["details"]
+
+    @staticmethod
+    def _runs_here(name, found):
+        """What Ollama says about a model. A remote one names its host, and has no file
+        format of its own."""
+        details = found.get("details")
+        return not (found.get("remote_host") or found.get("remote_model")
+                    or name.lower().endswith((":cloud", "-cloud"))
+                    or not isinstance(details, dict) or not details.get("format"))
+
+    def models(self) -> Sequence[str]:
+        """The names of the models stored on this computer. Raises ProviderError."""
+        found = get_json(self.base_url + "/api/tags", min(self.timeout, CHECK_SECONDS),
+                         use_environment_proxy=False).get("models")
+        if not isinstance(found, list):
+            raise ProviderProtocolError("Ollama's list of models could not be read")
+        return sorted(one["name"] for one in found
+                      if isinstance(one, dict) and isinstance(one.get("name"), str)
+                      and one["name"].strip() and self._runs_here(one["name"], one))
+
+    def using(self, model: str) -> OllamaProvider:
+        """The same Ollama and settings with another model."""
+        return OllamaProvider(model, self.base_url, self.timeout, self.temperature)
 
     def chat(self, messages: Sequence[Mapping[str, Any]]) -> str:
         validated = validate_messages(messages)

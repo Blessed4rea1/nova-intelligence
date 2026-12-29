@@ -57,7 +57,7 @@ th:first-child { text-align: left; }
 #talk .mine { margin: 1.5rem 0 1rem; padding: .75rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-weight: 600; }
 #question > section { margin: 1rem 0; padding: 1rem; background: var(--card); border: 2px solid var(--main); border-radius: 8px; }
 #question h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
-.exact { margin: 0; max-height: 50vh; overflow: auto; font: .9rem/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.exact { margin: 0; font: .9rem/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code { font: 700 1.25rem Consolas, monospace; letter-spacing: .15em; }
 #steps { margin: .5rem 0 1rem; padding-left: 1.5rem; }
 #steps li, #waiting li { overflow-wrap: anywhere; }

@@ -6,10 +6,12 @@ import io
 import json
 import os
 import socket
+import threading
 import unittest
 import urllib.error
 import urllib.request
-from unittest.mock import Mock, patch
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import Mock, call, patch
 
 from nova_intelligence.providers import (
     NVIDIAProvider,
@@ -32,6 +34,7 @@ from nova_intelligence.providers.contracts import (
 from nova_intelligence.providers.transport import (
     MAX_RESPONSE_BYTES,
     _RejectRedirectHandler,
+    get_json,
     post_json,
 )
 
@@ -195,6 +198,53 @@ class OllamaConfigurationTests(unittest.TestCase):
                 (address, body, headers, timeout), _ = mocked.call_args
                 self.assertEqual((mocked.call_count, address, body),
                                  (1, "http://127.0.0.1:11434/api/show", {"model": model}))
+
+    def test_only_models_that_are_here_are_listed(self):
+        here = {"name": "b:3b", **LOCAL}
+        found = {"models": [
+            here, {**here, "name": "a:7b"}, {**here, "name": "c", "remote_host": "https://x"},
+            {**here, "name": "d", "remote_model": "x"}, {**here, "name": "e:120b-cloud"},
+            {"name": "f"}, {"name": "g", "details": {"format": ""}}, {**here, "name": " "},
+            {**here, "name": 1}, LOCAL, "h", None]}
+        with patch("nova_intelligence.providers.ollama.get_json", return_value=found) as mocked:
+            self.assertEqual(OllamaProvider().models(), ["a:7b", "b:3b"])
+        self.assertEqual(mocked.call_args, call("http://127.0.0.1:11434/api/tags", 10,
+                                                use_environment_proxy=False))
+        for found in ({}, {"models": None}, {"models": {"a": 1}}):
+            with patch("nova_intelligence.providers.ollama.get_json", return_value=found):
+                self.assertRaises(ProviderProtocolError, OllamaProvider().models)
+
+    def test_another_model_keeps_the_settings(self):
+        first = OllamaProvider("a", "http://localhost:1234", 50, 0)
+        second = first.using("b")
+        self.assertEqual((second.model, second.base_url, second.timeout, second.temperature),
+                         ("b", "http://localhost:1234", 50, 0))
+        self.assertEqual(first.model, "a")
+
+    def test_the_list_is_asked_for_without_sending_anything(self):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Content-Length")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"models": [{"name": "a", **LOCAL}]}).encode())
+
+            def log_message(self, *args):
+                pass
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.handle_request)
+            worker.start()
+            found = OllamaProvider(base_url="http://127.0.0.1:{}".format(
+                server.server_port)).models()
+            worker.join()
+        self.assertEqual((found, seen), (["a"], [("/api/tags", None)]))
+        with patch("nova_intelligence.providers.transport.post_json") as mocked:
+            for proxy in (False, True):
+                get_json("http://x", 5, use_environment_proxy=proxy)
+                self.assertEqual(mocked.call_args, call("http://x", None, {}, 5, proxy,
+                                                        method="GET"))
 
     def test_it_is_checked_before_every_chat(self):
         """A model can be replaced by a remote one of the same name."""

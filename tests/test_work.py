@@ -13,8 +13,12 @@ from nova_intelligence import __main__ as nova
 from nova_intelligence import actions, spaces
 from nova_intelligence.dashboard import server, signin, work
 from nova_intelligence.orchestration import Memories
+from nova_intelligence.providers import ProviderConnectionError, ProviderNotLocalError
 from tests.test_ask import CODE, DEBUG, Local
 from tests.test_dashboard import PRIVATE, ServerBase
+from tests.test_programs import ADD, PROGRAM, PYTHON
+from tests.test_changes import reply as changed
+from tests.test_testing import reply as written_tests
 
 GENERAL = "zq xv"  # the router has no idea, so it asks
 
@@ -55,7 +59,7 @@ class WorkBase(ServerBase):
         status, data, _ = self.send("POST", address, body, **(who or self.mine))
         return status, json.loads(data)
 
-    def start(self, request, kind="ask", about=None):
+    def start(self, request, kind="ask", about=""):
         status, found = self.post("/api/ask", {"kind": kind, "request": request, "about": about})
         self.assertEqual(status, 200, found)
         self.last = found["id"]
@@ -213,8 +217,12 @@ class TestAsking(WorkBase):
         self.assertEqual(found._lines, [])
 
     def test_requests_that_are_not_right(self):
-        good = {"kind": "ask", "request": "x", "about": None}
-        for change in ({"kind": "edit"}, {"kind": "operate"}, {"kind": "dashboard"}, {"kind": []},
+        good = {"kind": "ask", "request": "x", "about": ""}
+        for change in ({"kind": "edit"}, {"kind": "alia"}, {"kind": "dashboard"}, {"kind": "backup"},
+                       {"kind": "restore"}, {"kind": "verify"}, {"kind": "file"},
+                       {"kind": "memories"}, {"kind": "undo"}, {"kind": "forget", "about": "1"},
+                       {"kind": "forget", "about": "one", "request": ""}, {"about": None},
+                       {"kind": "forget", "about": "-1", "request": ""}, {"kind": "use"}, {"kind": []},
                        {"kind": None}, {"request": 1}, {"request": " "}, {"about": "x"},
                        {"kind": "read"}, {"kind": "read", "about": " "}, {"kind": "web"},
                        {"kind": "read", "about": "x" * 2001}, {"folder": "C:\\"}, {"data": "."}):
@@ -274,11 +282,11 @@ class TestOwner(WorkBase):
         self.assertEqual(self.server.desk._talk, [])
 
     def test_a_start_that_loses_the_race_with_signing_out(self):
-        self.assertIsNone(self.server.desk.start("old", lambda: False, "ask", "x", None))
+        self.assertIsNone(self.server.desk.start("old", lambda: False, "ask", "x", ""))
         self.assertEqual(self.server.desk._works, [])
         with mock.patch.object(self.server.signin, "holds", return_value=False):
             self.assertEqual(self.post("/api/ask", {
-                "kind": "ask", "request": "x", "about": None})[0], 401)
+                "kind": "ask", "request": "x", "about": ""})[0], 401)
         cookie = self.mine["Cookie"].split("=", 1)[1]
         self.assertTrue(self.server.signin.holds(cookie))
         self.enter()
@@ -291,7 +299,7 @@ class TestOwner(WorkBase):
         first, question = self.last, self.question()
         waiting = [self.start("x{}".format(n)) for n in range(work.MAX_WAITING)]
         self.assertEqual(self.post("/api/ask", {
-            "kind": "ask", "request": "x", "about": None})[0], 409)
+            "kind": "ask", "request": "x", "about": ""})[0], 409)
         self.assertEqual(self.post("/api/forget", {})[0], 409)
         found = self.look(id=first)
         self.assertEqual(found["question"], question)
@@ -400,20 +408,20 @@ class TestStopping(WorkBase):
         self.assertTrue(ended.is_set())
         self.assertEqual(self.provider.sent, [])
 
-    def test_nothing_is_said_or_asked_after_it(self):
+    def test_nothing_is_asked_after_it(self):
         found = work.Work("o", "r", None, None, [])
         found._question = {"id": "x", "kind": "ask"}
         found.stop()
         self.assertIsNone(found.look(0)["question"])  # not only when its thread wakes up
         self.assertFalse(found.answer("x", "yes"))
-        for call in (lambda: found.say("x"), lambda: found.problem("x"),
-                     lambda: found.ask("x"), lambda: found.pick("x", {}, "x"),
+        for call in (lambda: found.ask("x"), lambda: found.pick("x", {}, "x"),
                      lambda: found.approve(mock.Mock(text=lambda: "x"))):
             self.assertRaises(KeyboardInterrupt, call)
-        found._end("say", "Stopped.")
-        self.assertEqual([line["text"] for line in found.look(0)["lines"]], ["Stopped."])
+        found.say("Changed it.")  # what an action did is still told
+        self.assertEqual([line["text"] for line in found.look(0)["lines"]], ["Changed it."])
         found.close()
-        found._end("say", "Stopped.")
+        found.say("x")
+        found.problem("x")
         self.assertEqual(found._lines, [])
 
     def test_requests_that_are_not_right(self):
@@ -484,6 +492,237 @@ class TestJobs(WorkBase):
         self.reply(self.steps("writer: Thank Bo"), "q")
         self.assertIn("Cancelled. Nothing was run.", self.end())
         self.assertEqual(self.provider.sent, [])
+
+
+class TestActions(WorkBase):
+    """Everything that changes or runs something, each with a code of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.codes = []
+
+    def allow(self, tool):
+        question = self.question()
+        self.assertIsNotNone(question, self.look())
+        self.assertEqual(question["kind"], "approve")
+        self.assertIn("'tool:{}'".format(tool), question["text"])
+        self.codes.append(question["id"])
+        self.assertEqual(self.reply(question, question["code"]), 200)
+        self.until(lambda f: not f["question"] or f["question"]["id"] != question["id"])
+        return question["text"]
+
+    def now(self):
+        return Path(self.note).read_text(encoding="utf-8")
+
+    def test_changing_a_file_and_undoing_it(self):
+        self.use(Local(changed("The rent is 800 euros.")))
+        self.start("Make it 800", "edit", "note.txt")
+        self.allow("read_file")
+        self.assertIn("+The rent is 800 euros.", self.question()["text"])
+        self.assertEqual(self.now(), "The rent is 700 euros.")
+        self.assertIn("-The rent is 700 euros.", self.allow("change_file"))
+        change = self.end().split()[-1]
+        self.assertEqual(self.now(), "The rent is 800 euros.")
+        self.start("", "undo")
+        self.allow("undo_change")
+        self.end()
+        self.assertEqual(self.now(), "The rent is 700 euros.")
+        self.assertEqual(self.look()["request"], "Undo a change")
+        self.start("", "undo", change)  # it was put back already
+        self.assertIn("Not done", self.end())
+        self.assertEqual(len(set(self.codes)), 3)
+
+    def test_without_the_code_nothing_changes(self):
+        for reply in ("", "yes"):
+            self.use(Local(changed("The rent is 800 euros.")))
+            self.start("Make it 800", "edit", self.note)
+            self.allow("read_file")
+            self.assertEqual(self.reply(self.question(), reply), 200)
+            self.assertIn("You refused.", self.end())
+            self.assertEqual(self.now(), "The rent is 700 euros.")
+
+    def test_stopping_a_change_that_has_begun_still_tells(self):
+        began, go, run = threading.Event(), threading.Event(), actions.ChangeFile.run
+
+        def slow(*args):
+            began.set()
+            go.wait(20)
+            return run(*args)
+        self.use(Local(changed("The rent is 800 euros.")))
+        with mock.patch.object(actions.ChangeFile, "run", slow):
+            self.start("Make it 800", "edit", self.note)
+            self.allow("read_file")
+            question = self.question()
+            self.reply(question, question["code"])
+            self.assertTrue(began.wait(20))
+            self.assertEqual(self.post("/api/stop", {"id": self.last})[0], 200)
+            go.set()
+            text = self.end()
+        self.assertIn("Changed " + self.note, text)
+        self.assertIn("--undo", text)
+        self.assertEqual(self.now(), "The rent is 800 euros.")
+
+    def test_testing_code(self):
+        path = os.path.join(self.data, "code.py")
+        Path(path).write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        passed = {"status": "passed", "ran": 1, "passed": 1, "failures": [], "problem": ""}
+        self.use(Local(written_tests()))
+        with mock.patch.object(actions.RunTests, "run", return_value=passed) as ran:
+            self.start("", "test", "code.py")
+            self.allow("read_file")
+            ran.assert_not_called()
+            self.assertIn("assertEqual", self.allow("run_tests"))
+            self.assertIn("1 of 1 tests passed", self.end())
+        self.assertIn("Test that this code works", str(self.provider.sent)
+                      + str(self.server.desk._provider.sent))
+
+    def test_looking_for_weaknesses(self):
+        project = os.path.join(self.data, "project")
+        os.mkdir(project)
+        path = Path(project, "a.py")
+        path.write_text("import yaml\nyaml.load(x)\n", encoding="utf-8")
+        self.start("", "defend", "project")
+        self.assertIn(project.replace("\\", "\\\\"), self.allow("check_project").replace(
+            "\\\\", "\\").replace("\\", "\\\\"))
+        question = self.question()
+        self.assertIn("yaml.safe_load(x)", question["text"])
+        self.assertNotIn("safe_load", path.read_text(encoding="utf-8"))
+        self.reply(question, question["code"])
+        self.assertIn("FIXED", self.end())
+        self.assertIn("safe_load", path.read_text(encoding="utf-8"))
+        self.assertEqual(self.provider.sent, [])
+
+    def test_only_the_folders_named_at_the_start(self):
+        beside = self.data + "-beside"
+        os.mkdir(beside)
+        self.addCleanup(os.rmdir, beside)
+        for kind, request in (("defend", ""), ("operate", "What changed?")):
+            for folder in (self.home, "..", beside, "C:\\", "\\\\127.0.0.1\\none"):
+                with self.subTest(kind, folder=folder):
+                    status, found = self.post("/api/ask", {
+                        "kind": kind, "request": request, "about": folder})
+                    self.assertEqual(status, 400)
+                    self.assertIn("NOVA can look only in: " + self.data, found["error"])
+        with mock.patch.object(spaces, "_real") as followed:
+            self.assertFalse(spaces.inside("\\\\server\\share\\a", [self.data]))
+        followed.assert_not_called()
+        for kind in ("edit", "test"):
+            for path in (os.path.join(self.home, "a.py"), "..\\a.py"):
+                with self.subTest(kind, path=path):
+                    self.start("x", kind, path)
+                    self.assertRegex(self.end(), "Not done|not in")
+        self.assertEqual(self.server.desk._works[0].request, "Change: {}: x".format(
+            os.path.join(self.home, "a.py")))
+        self.assertEqual(self.provider.sent, [])
+
+    def test_a_command_that_only_looks(self):
+        self.use(Local("COMMAND: disk_space\nVALUE: none"))
+        with mock.patch.object(actions.RunCommand, "run", return_value={
+                "command": "disk_space", "output": "9 GB", "complete": True,
+                "worked": True}) as ran:
+            self.start("How much room is left?", "operate")
+            ran.assert_not_called()
+            self.allow("run_command")
+            self.assertIn("9 GB", self.end())
+        os.mkdir(os.path.join(self.data, "project"))
+        for about, folder in (("", self.data), ("project", os.path.join(self.data, "project"))):
+            with mock.patch.object(actions, "RunCommand", side_effect=ValueError("no")) as made:
+                self.start("What changed?", "operate", about)
+                self.assertIn("no. Use --folder", self.end())
+            self.assertEqual(os.path.normpath(made.call_args[0][0]), folder)
+
+    def test_memory(self):
+        self.start("My dog is called Rex", "remember")
+        self.assertIn("My dog is called Rex", self.allow("save_memory"))
+        number = self.end().split()[-1]
+        self.start("", "memories")
+        self.assertIn("My dog is called Rex", self.end())
+        self.start("", "forget", number)
+        self.assertIn("My dog is called Rex", self.allow("forget_memory"))
+        self.assertIn("Forgotten.", self.end())
+        self.start("", "memories")
+        self.assertIn("NOVA remembers nothing yet", self.end())
+        self.assertEqual(self.provider.sent, [])
+
+    def test_a_program(self):
+        said = os.path.join(self.data, "said.txt")
+        Path(self.data, "nova_programs.json").write_text(json.dumps({"mcpServers": {"toy": {
+            "command": PYTHON, "args": [PROGRAM, "new", said]}}}), encoding="utf-8")
+        self.start("", "connect")
+        self.assertIn("toy: Its tools have not been reviewed", self.end())
+        self.assertFalse(os.path.exists(said))
+        self.start("", "connect", "toy")
+        self.allow("inspect_program")
+        self.assertIn("add_note", self.allow("accept_program"))
+        self.assertIn("Accepted: add_note, count_notes", self.end())
+        self.use(Local(ADD))
+        self.start("Add a note to buy zebra-milk", "use", "toy")
+        self.assertIn("zebra-milk", self.allow("call_program"))
+        self.assertIn("NOVA has not checked it", self.end())
+        self.start("x", "use", "another")
+        self.assertIn("No program with that name", self.end())
+        self.assertEqual(len(set(self.codes)), 3)
+
+
+class Installed(Local):
+    """An Ollama with two models of its own."""
+    REQUIRED_PERMISSIONS = frozenset()
+
+    def __init__(self, *replies, model="small:3b"):
+        super().__init__(*replies)
+        self.model, self.names, self.made = model, ["big:7b", "small:3b"], []
+
+    def models(self):
+        if isinstance(self.names, Exception):
+            raise self.names
+        return self.names
+
+    def using(self, name):
+        self.made.append(Installed("from " + name, model=name))
+        self.made[-1].found = self.found
+        return self.made[-1]
+
+
+class TestModel(WorkBase):
+    def setUp(self):
+        super().setUp()
+        self.server.provider = self.use(Installed())
+
+    def models(self):
+        return json.loads(self.send("GET", "/api/models", **self.mine)[1])
+
+    def test_choosing_one(self):
+        self.assertEqual(self.models(), {"model": "small:3b", "models": ["big:7b", "small:3b"],
+                                         "note": ""})
+        self.start(GENERAL)  # it began with the first one, and keeps it
+        self.question()
+        first = self.server.provider
+        first.replies = ["from the first"]
+        self.assertEqual(self.post("/api/model", {"name": "big:7b"}), (200, {"model": "big:7b"}))
+        self.reply(self.question(), "llm")
+        self.assertIn("from the first", self.end())
+        self.assertEqual(self.models()["model"], "big:7b")
+        self.start(GENERAL)
+        self.reply(self.question(), "llm")
+        self.assertIn("from big:7b", self.end())
+        self.assertIn("big:7b", self.send("GET", "/api/health", **self.mine)[1].decode())
+
+    def test_only_one_that_is_here_and_can_be_used(self):
+        first = self.server.provider
+        for name in ("gpt-oss:120b-cloud", "", "BIG:7b"):
+            self.assertEqual(self.post("/api/model", {"name": name})[0], 409, name)
+        self.assertEqual(first.made, [])
+        first.found = ProviderNotLocalError("x")
+        self.assertEqual(self.post("/api/model", {"name": "big:7b"})[0], 409)
+        first.names = ProviderConnectionError("x")
+        self.assertEqual(self.post("/api/model", {"name": "big:7b"})[0], 409)
+        found = self.models()
+        self.assertEqual((found["model"], found["models"]), ("small:3b", []))
+        self.assertTrue(found["note"])
+        for body in ({}, {"name": 1}, {"name": "big:7b", "url": "x"}):
+            self.assertEqual(self.post("/api/model", body)[0], 400)
+        self.assertIs(self.server.provider, first)
+        self.assertIs(self.server.desk._provider, first)
 
 
 class TestConversation(WorkBase):

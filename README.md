@@ -206,22 +206,35 @@ This opens a page in your browser. The first time, you choose a password of at l
 
 | Page | What it shows |
 |---|---|
-| Ask | A conversation with NOVA. You can ask about a file, a web page or what NOVA remembers, and approve what it needs. You can also give it a job of several steps |
+| Ask | A conversation with NOVA. You can ask about a file, a web page or what NOVA remembers, and approve what it needs. You can also give it a job of several steps, or have it do any of the work listed below |
 | Health | The local model, the task log, the model's last answers, and room on the disk |
 | Activity | Every task, action, command and sign-in NOVA recorded, newest first. You can pick those you approved, those that were not done, or those meant for a cloud model |
 | Records | Whether every record passes its check, as with [`--verify`](#check-novas-records), and when the last backup was made |
 | Improvement | How the first version of each part CIE improves compares with the one in use, what was tried, and which versions were used |
 
-The other actions, such as `--edit` and `--test`, still need the commands above, and CIE's versions change only with [its own commands](#usage).
+Under "What should NOVA do?" on the Ask page:
+
+| Choice | Same as |
+|---|---|
+| Change a file, undo a change | `--edit`, `--undo` |
+| Test a Python file | `--test` |
+| Look for weaknesses in a project | `--defend` |
+| Answer from Git or Windows | `--operate` |
+| Remember, show and forget | `--remember`, `--memories`, `--forget` |
+| Show, review and use an MCP program | `--connect`, `--use` |
+
+The box that asks for your approval shows every changed line, the tests, the command or the program's exact input, with a new code for each. Backups, restoring and ALIA still need the commands above, and CIE's versions change only with [its own commands](#usage).
+
+**Model:** at the bottom of the page you can choose another model that Ollama has stored on this computer. Models that run on Ollama's own servers are never offered. The choice holds until the dashboard stops, and then `--model` counts again.
 
 - **It follows the same rules as the commands.** NOVA suggests an agent and runs nothing until you choose one. Opening a file or a page shows you exactly which, and you type a new 4-digit code to allow it once. A wrong code refuses it, and so does no answer within 5 minutes.
 - **A button at the top tells you** when NOVA needs your answer while you look at another page.
-- **It opens files only in the folders you name** when you start it, such as `--dashboard --folder C:\docs`. Without `--folder` that is the current folder, or the space's own folders with `--space`.
+- **It opens, changes and checks files only in the folders you name** when you start it, such as `--dashboard --folder C:\docs`. Without `--folder` that is the current folder, or the space's own folders with `--space`.
 - **The general assistant (`llm`) sees the conversation so far**, as much as fits in 4,000 bytes. The other agents see only the question in front of them. Answers about files, pages and memories are not passed on.
 - **The conversation isn't saved.** It is gone when you sign out, start a new one or stop NOVA. The task log records that a task ran, not what it said.
 - **A job runs only after you accept its steps**, and each file or page in it still needs its own code. The page shows which step is running.
 - **One thing at a time.** Up to five more requests wait for their turn, and you can remove any of them. Signing out empties the list.
-- **Stop** ends a model's answer at once and throws it away. The model may work on unseen for up to two minutes, so the next answer can take longer. An action that has begun, such as opening a file, is left to finish, and nothing follows it.
+- **Stop** ends a model's answer at once and throws it away. The model may work on unseen for up to two minutes, so the next answer can take longer. An action that has begun, such as changing a file, is left to finish. The page still says what it did, and nothing follows it.
 
 - **Records hold no message text**, so Activity can't show your requests or the answers. If a log fails its check, nothing it says is shown.
 - **Improvement asks both versions the same questions again**, which takes a few seconds the first time. They are made-up messages or fixed examples, so real use can differ. CIE's own notes on what it tried are not protected by a hash chain, as [explained below](#check-novas-records).
