@@ -31,12 +31,27 @@ header { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; b
 #space { color: var(--soft); }
 #leave { margin-left: auto; }
 .title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-#summary { color: var(--soft); }
-#parts { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
-#parts li { display: grid; grid-template-columns: 8rem 1fr; gap: .25rem 1rem; padding: .9rem 1rem; }
-#parts li + li { border-top: 1px solid var(--line); }
-#parts h2 { margin: 0; font-size: 1rem; }
-#parts p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+nav, #shows, #turn { display: flex; flex-wrap: wrap; gap: .5rem; }
+nav { padding: .5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); }
+nav button, #shows button { background: none; color: var(--ink); border-color: transparent; }
+nav button[aria-current], #shows button[aria-pressed="true"] { border-color: var(--main); color: var(--main); font-weight: 600; }
+#shows { margin-bottom: 1rem; }
+#turn { margin-top: 1rem; }
+.list { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.list li { display: grid; grid-template-columns: 10rem 1fr; gap: .25rem 1rem; padding: .9rem 1rem; }
+.list li + li { border-top: 1px solid var(--line); }
+.list h2 { margin: 0; font-size: 1rem; }
+.list time { color: var(--soft); font-variant-numeric: tabular-nums; }
+p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+#summary { margin: 1rem 0; color: var(--soft); }
+.report { margin-bottom: 2.5rem; }
+.report > * { margin: 0 0 .75rem; }
+.report h2 { margin-bottom: 0; font-size: 1.2rem; }
+.report h3 { margin: 1.25rem 0 .5rem; font-size: 1rem; }
+.soft { color: var(--soft); }
+table { width: 100%; border-collapse: collapse; background: var(--card); font-variant-numeric: tabular-nums; }
+th, td { padding: .6rem .75rem; border: 1px solid var(--line); text-align: right; overflow-wrap: anywhere; }
+th:first-child { text-align: left; }
 .state { font-weight: 600; }
 .ok { color: var(--ok); } .look { color: var(--look); } .problem { color: var(--problem); } .nothing { color: var(--soft); }
-@media (max-width: 34rem) { #parts li { grid-template-columns: 1fr; } }
+@media (max-width: 34rem) { .list li { grid-template-columns: 1fr; } }

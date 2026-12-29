@@ -27,13 +27,29 @@
     <span id="space"></span>
     <button id="leave" class="quiet">Sign out</button>
   </header>
+  <nav id="pages" aria-label="Pages">
+    <button data-page="health">Health</button>
+    <button data-page="activity">Activity</button>
+    <button data-page="records">Records</button>
+    <button data-page="cie">Improvement</button>
+  </nav>
   <main>
     <div class="title">
-      <h1>Health</h1>
+      <h1 id="title"></h1>
       <button id="again" class="quiet">Check again</button>
     </div>
     <p id="summary" role="status"></p>
-    <ul id="parts"></ul>
+    <div id="shows" role="group" aria-label="Show" hidden>
+      <button data-show="all">Everything</button>
+      <button data-show="approved">You approved</button>
+      <button data-show="problems">Not done</button>
+      <button data-show="cloud">Cloud model</button>
+    </div>
+    <div id="content"></div>
+    <div id="turn" hidden>
+      <button id="newer" class="quiet">Newer</button>
+      <button id="older" class="quiet">Older</button>
+    </div>
   </main>
 </div>
 </body>

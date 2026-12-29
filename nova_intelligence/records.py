@@ -39,7 +39,7 @@ def _query(path, *queries):
         store.close()
 
 
-def _changed(path):
+def changed(path):
     """When the log's files last changed."""
     found = []
     for name in (path, anchor_path_for(path), staged_path(anchor_path_for(path))):
@@ -54,7 +54,7 @@ def _logged(path):
     """Check a hash chain and its anchor. Return its records, or None if nothing is there."""
     before, still = None, 0
     for left in reversed(range(TRIES)):
-        now = _changed(path)
+        now = changed(path)
         before, still = now, still + 1 if now == before else 0
         try:
             new = preflight(path)
@@ -175,18 +175,23 @@ def reviewed(data):
     return "{:,} programs accepted. Edits by others would not show".format(len(_load(path)))
 
 
+def attempt(check, *args):
+    """Return ``(True, what the check returned)`` or ``(False, why it can't be trusted)``."""
+    try:
+        return True, check(*args)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False, "it holds something NOVA doesn't write"
+    except (RuntimeError, ToolRefused, OSError, sqlite3.Error) as exc:
+        return False, str(exc)
+
+
 def verify(data):
     """Return ``(checks, what NOVA did)``. A check is ``(name, ok, text)``, and its text is
     None if NOVA keeps no such record here."""
     checks, did = [], []
 
     def add(name, check, *args):
-        try:
-            checks.append((name, True, check(*args)))
-        except (Wrong, ToolRefused, OSError, sqlite3.Error) as exc:
-            checks.append((name, False, str(exc)))
-        except (KeyError, TypeError, ValueError, AttributeError):
-            checks.append((name, False, "it holds something NOVA doesn't write"))
+        checks.append((name, *attempt(check, *args)))
 
     def task_log():
         text, found = tasks(data)

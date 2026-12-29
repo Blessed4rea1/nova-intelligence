@@ -23,10 +23,13 @@ from .orchestration.tools import visible
 USER = "local-user"
 
 
+def folder():
+    return os.path.dirname(spaces.FILE)
+
+
 def _open():
-    folder = os.path.dirname(spaces.FILE)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    return TaskLog(os.path.join(folder, "nova_tasks.db"))
+    os.makedirs(folder(), mode=0o700, exist_ok=True)
+    return TaskLog(os.path.join(folder(), "nova_tasks.db"))
 
 
 def _command(name, space):

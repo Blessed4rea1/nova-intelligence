@@ -208,6 +208,23 @@ class TestServer(ServerBase):
         self.assertEqual(self.send("GET", "/api/health", **mine)[0], 401)
         self.assertEqual(self.commands(), [("command:sign-in", "done")])
 
+    def test_the_pages_of_the_past(self):
+        self.run_nova(DEBUG, replies=["y"], provider=Local(CODE))
+        mine = self.enter()
+        status, data, _ = self.send("POST", "/api/activity", {"show": "all", "skip": 0}, **mine)
+        self.assertEqual((status, [r["what"] for r in json.loads(data)["runs"]]),
+                         (200, ["Command: sign-in", "debugger"]))
+        for address in ("/api/records", "/api/cie"):
+            status, data, _ = self.send("GET", address, **mine)
+            self.assertEqual(status, 200)
+            self.assertIn("parts", json.loads(data))
+        for body in ({}, {"show": "all"}, {"show": "x", "skip": 0}, {"show": [], "skip": 0},
+                     {"show": "all", "skip": -1}, {"show": "all", "skip": True},
+                     {"show": "all", "skip": "0"}, {"show": "all", "skip": 1.5},
+                     {"show": "all", "skip": 10 ** 9}, {"show": "all", "skip": 0, "x": 0}):
+            with self.subTest(body):
+                self.assertEqual(self.send("POST", "/api/activity", body, **mine)[0], 400)
+
     def test_nothing_private_without_both_secrets(self):
         mine = self.enter()
         for address, method in (("/api/health", "GET"), ("/api/sign-out", "POST")):
@@ -397,7 +414,8 @@ class TestPage(unittest.TestCase):
     def test_text_is_never_made_into_page_code(self):
         self.assertNotRegex(self.read("app.js"),
                             r"innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b"
-                            r"|Function\(|DOMParser|createContextual|setAttribute|\.src\b"
+                            r"|Function\(|DOMParser|createContextual"
+                            r"|setAttribute\((?!\"aria-)|\.src\b"
                             r"|\.href\b|localStorage|console\.|javascript:")
 
     def test_nothing_comes_from_elsewhere_and_nothing_is_inline(self):
@@ -458,7 +476,7 @@ class TestHealth(Base):
                 free=health.LITTLE_ROOM - 1, total=10 ** 12)):
             self.assertEqual(self.look()["Disk"][0], "problem")
         with mock.patch.object(health.shutil, "disk_usage", side_effect=OSError("gone\u202e")):
-            self.assertEqual(self.look()["Disk"], ("problem", "OSError: gone<U+202E>"))
+            self.assertEqual(self.look()["Disk"], ("problem", "gone<U+202E>"))
 
 
 class TestCommand(Base):

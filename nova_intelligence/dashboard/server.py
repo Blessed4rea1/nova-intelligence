@@ -13,7 +13,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from nova_intelligence import command_log, health
+from nova_intelligence import command_log, health, history
 from nova_intelligence.dashboard.signin import SignIn
 
 HOST, PORT = "127.0.0.1", 8642
@@ -208,9 +208,23 @@ class Handler(BaseHTTPRequestHandler):
         found = health.look(self.server.provider, self.server.data)
         self._send(200, {**found, "space": self.server.space})
 
+    def activity(self, body):
+        show, skip = body.get("show"), body.get("skip")
+        if (set(body) != {"show", "skip"} or not isinstance(show, str)
+                or show not in history.SHOWS or type(skip) is not int or not 0 <= skip < 10 ** 9):
+            raise Refused(400, "That request can't be used.")
+        self._send(200, history.activity(self.server.data, self.server.space, show, skip))
+
+    def records(self, body):
+        self._send(200, history.kept(self.server.data, self.server.space))
+
+    def cie(self, body):
+        self._send(200, history.cie(self.server.data))
+
 
 ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"): Handler.sign_out,
-           ("GET", "/api/health"): Handler.health}
+           ("GET", "/api/health"): Handler.health, ("POST", "/api/activity"): Handler.activity,
+           ("GET", "/api/records"): Handler.records, ("GET", "/api/cie"): Handler.cie}
 
 
 def run(server):
