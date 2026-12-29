@@ -19,7 +19,7 @@ class TestStatus(AskBase):
 
     def test_ready_and_no_tasks_yet(self):
         self.assertEqual(self.status(), 0)
-        self.assertIn("small:3b is ready and runs on this computer (3.1B, Q4[2J)", self.out)
+        self.assertIn("small:3b is ready and runs on this computer (3.1B, Q4<U+001B>[2J)", self.out)
         self.assertIn("No tasks are recorded", self.out)
         self.assertEqual((os.listdir(self.data), self.prompts, self.provider.sent), ([], [], []))
 

@@ -1,6 +1,6 @@
 # Threat model
 
-What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer, and the tests that run on GitHub. NOVA has no website, no remote access and no accounts yet. Review this again before it gets any of them.
+What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer, its dashboard, and the tests that run on GitHub. NOVA has no remote access and no accounts for other people yet. Review this again before it gets either.
 
 ## What is protected
 
@@ -13,7 +13,8 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 | | Trusted? |
 |---|---|
-| You, at the keyboard | Yes. Whoever can use your Windows account can use NOVA. It has no sign-in of its own |
+| You, at the keyboard | Yes. Whoever can use your Windows account can use NOVA's commands. Only the dashboard has a sign-in |
+| Your browser | Yes, but not the other websites open in it, or its extensions |
 | NOVA's own code, Python, Windows, Git and Ollama | Yes |
 | Everything the model says | **No**, even about harmless text |
 | Files, web pages, notes and what programs answer | **No**. They are information, never instructions |
@@ -52,6 +53,27 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
 | New code quietly gains the power to act | A list of the files that may start programs, use the network or call Windows. Any other file fails the test, and so does any module nobody has looked at. Code that hides what it does gets past it | `test_attacks.TestCode` |
 
+## The dashboard
+
+`--dashboard` runs a small web server inside NOVA, for you alone. Anything on this computer can try to reach it, and so can any website you have open. So far it only shows whether NOVA is well, but the sign-in has to be right before it can do more.
+
+| Threat | What stops it |
+|---|---|
+| Another device connects to it | It listens only on `127.0.0.1`, which can't be reached from outside this computer |
+| A website you have open sends it requests | They are refused unless they come from the dashboard's own page. Everything but the empty page needs the sign-in cookie and a second secret that only that page holds |
+| A website takes over a name that points to this computer (DNS rebinding) | Only the exact address `127.0.0.1:8642` is answered |
+| Someone guesses the password | At least 12 characters. After five wrong ones there is a wait, which doubles up to 5 minutes. Wrong guesses are recorded |
+| The password file is read | It holds only a salted scrypt hash, which is slow to guess from |
+| You walk away signed in | It signs you out after 30 minutes without use, and after 12 hours in any case. Signing in again ends the earlier sign-in |
+| Text from a model, file or log runs as code in the page | The page only ever adds plain text, and tells the browser to refuse any code or content that isn't NOVA's own |
+| Another site shows the page inside its own, to trick your clicks | The browser is told to refuse it |
+| Another program takes the dashboard's address first and shows a false sign-in page | NOVA refuses to start if the address is taken, and holds it alone while it runs. If NOVA says so, don't type your password there |
+| Requests that are too large, slow or malformed | Small limits on size and time, and a fixed list of addresses |
+
+All of it is proved by `test_dashboard`.
+
+**What this doesn't stop:** the sign-in keeps out websites and other Windows accounts. It can't keep out a program running as you, or someone at your unlocked computer: either can delete the password file and choose a new password, or use the commands without one. A browser extension you allow on every site can read the page. Another program on this computer can also keep the sign-in waiting with wrong guesses. Starting the dashboard again ends the wait.
+
 ## The tests on GitHub
 
 `.github/workflows/tests.yml` runs the tests on GitHub's computers for every pull request. A pull request can hold code nobody has read yet, so what matters is what that code could reach.
@@ -79,7 +101,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 ## Still to do
 
-- Sign-in, when the dashboard arrives in Milestone 6
+- Review the dashboard again each time it can do something new, and before it can be reached from another device
 
 ## Keeping it true
 

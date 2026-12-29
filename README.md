@@ -197,6 +197,24 @@ NOVA starts the [sandbox copy of ALIA](#what-the-alia-sandbox-does-and-doesnt-do
 
 [docs/ALIA_ADAPTER.md](docs/ALIA_ADAPTER.md) describes how the two connect.
 
+### Open the dashboard
+```bash
+python -m nova_intelligence --dashboard
+```
+
+This opens a page in your browser. The first time, you choose a password of at least 12 characters at a hidden prompt. Keep the window you started it from open, and press Ctrl+C there to stop it.
+
+So far the page shows whether NOVA is well: the local model, the task log, the model's last answers, and room on the disk. It only looks. You still ask, approve and read answers with the commands above.
+
+- **Only this computer can open it**, at `http://127.0.0.1:8642/`. The name `localhost` is refused on purpose. It isn't available on your phone, but it fits a small window.
+- **If NOVA says its address is taken**, another NOVA may be showing the dashboard. If not, some other program is using the address, so don't type your password there.
+- **You are signed out** after 30 minutes without use, after 12 hours, or when you sign in somewhere else. After five wrong passwords you have to wait, 15 seconds at first and up to 5 minutes. Starting the dashboard again ends the wait.
+- **If you forget the password**, delete `.nova\dashboard.json` in your user folder and choose a new one. That file holds only a scrambled form of it, and backups leave it out.
+- **Each start, sign-in and wrong password is recorded** in `.nova\nova_tasks.db`, without the password.
+- With `--data FOLDER` or `--space NAME`, it shows that folder or space, and only that one.
+
+The sign-in keeps out websites and other Windows accounts. It doesn't keep out someone using your own Windows account, or a program running as you. See the [threat model](docs/THREAT_MODEL.md#the-dashboard).
+
 ### Keep personal and commercial work apart
 ```bash
 python -m nova_intelligence "Summarise this contract" --read C:\Work\contract.md --space commercial
@@ -237,7 +255,7 @@ This checks every record NOVA keeps in a folder, then lists what it did: how man
 
 It does not cover CIE's performance measurements. Someone who can rewrite both a log and its `.audit-head` file, or who deletes both, can hide it, so keep a copy off this computer.
 
-**Backups, restores and checks are recorded too,** and so is every command refused because of your two spaces. They go in a log of their own, `.nova\nova_tasks.db` in your user folder, because a check must not change the folder it checks. It holds the command, the space and the result, but no paths. If it can't be written, NOVA says so and carries on, since you need these commands most when something is broken. Check it with `--verify --data C:\Users\you\.nova`. `--backup` includes it only if you back up that folder as well.
+**Backups, restores and checks are recorded too,** and so are the [dashboard](#open-the-dashboard)'s starts and sign-ins, and every command refused because of your two spaces. They go in a log of their own, `.nova\nova_tasks.db` in your user folder, because a check must not change the folder it checks. It holds the command, the space and the result, but no paths. If it can't be written, NOVA says so and carries on, since you need these commands most when something is broken. Check it with `--verify --data C:\Users\you\.nova`. `--backup` includes it only if you back up that folder as well.
 
 ### Back up NOVA's data
 ```bash
