@@ -103,7 +103,17 @@ All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_acti
 | A pull request's code changes the project | The run may only read the code, and its Git login is not left behind for the tests |
 | It takes the Groq key | The tests never get the key. Only the planner job does, and someone with write access has to start that by hand |
 | It reaches your files or records | They are never on GitHub. Each run starts on a new, empty computer |
-| An action NOVA uses is replaced by a harmful one | Both are fixed to an exact version by its fingerprint |
+| An action NOVA uses is replaced by a harmful one | Each is fixed to an exact version by its fingerprint |
+
+`.github/workflows/release.yml` builds a release. Someone with write access has to start it by hand, and it builds only from `main`.
+
+| Threat | What stops it |
+|---|---|
+| The project's code, or a test, changes the project or its releases | The job that runs it may only read. Another job publishes, which runs none of the project's code and takes only a file whose name fits |
+| A release is published without passing the tests | Publishing waits for the job that runs them all, and installs the release |
+| A published file is swapped, or damaged on the way | `releases add` compares every file with the same commit in your own Git, and the commit must be part of `main` |
+
+`test_releases` checks these rules in the workflows and tries changed files.
 
 **What this doesn't stop:** anyone who can push to the repository can write a workflow that reads the Groq key, so give write access to nobody you wouldn't give the key to. A run that passes shows the tests pass, not that the code is safe, so read a change before you merge it. Protect the GitHub account with two-step login.
 

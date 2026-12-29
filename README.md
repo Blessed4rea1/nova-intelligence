@@ -290,7 +290,7 @@ python -m nova_intelligence.releases list
 python -m nova_intelligence.releases back --env production
 ```
 
-- **`make`** copies the code that is committed in Git to `.nova\releases`, and refuses if anything is not committed. The number is `__version__` in `nova_intelligence/__init__.py`, so change that and commit it before each new release. `make` doesn't run the tests, so do that first.
+- **`make`** copies the code that is committed in Git to `.nova\releases`, and refuses if anything is not committed. The number is `__version__` in `nova_intelligence/__init__.py`, so change that and commit it before each new release. `make` doesn't run the tests, so do that first, or [let GitHub build the release](#build-a-release-on-github).
 - **`use`** updates a copy in this order: it backs up all the copy's data, tries the release on a throwaway copy of that data, and only then switches. If a step fails, nothing changes. The trial starts the release, reads the notes, writes to the task log and checks every record. It doesn't use the model.
 - **Production takes only a release that testing uses or used.** A release you went `back` from in testing doesn't count.
 - **`back`** returns to the release before, after the same backup and trial, and keeps your newer notes. If the older release can't work with today's data, NOVA says so and changes nothing. Add `--restore-data` to also put back the data from just before the update. What was there since is set aside in a folder beside it, not deleted.
@@ -299,6 +299,23 @@ python -m nova_intelligence.releases back --env production
 - **If your work in the project folder breaks NOVA itself**, start from a release: go to `.nova\releases\0.1.0` in your user folder and use the same commands there.
 
 The backups are in `.nova\production\backups` and `.nova\testing\backups`, on the same drive and not encrypted. NOVA never deletes them, nor old releases. They leave out what [`--backup`](#back-up-novas-data) leaves out, the dashboard password, the log of commands and `spaces.json`, none of which an update changes. `--alia` works only from the project folder, not from a release. Like every fingerprint here, these show damage, but someone who can change both a file and its fingerprint can hide it.
+
+### Build a release on GitHub
+GitHub can run all the tests on a clean computer and build the release only if they pass. It never does so by itself:
+
+1. Merge the new `__version__` into `main`.
+2. On GitHub, open **Actions**, choose **Release**, then **Run workflow** on `main`. It takes about 12 minutes.
+3. Update your project folder with `git pull`, and download `nova-VERSION.zip` from **Releases** on GitHub.
+4. Take it in, then try it in testing first, as [above](#update-testing-and-production-with-releases):
+
+```bash
+python -m nova_intelligence.releases add Downloads\nova-0.1.0.zip
+```
+
+- **`add` doesn't trust the file.** Its code must be part of `main` on GitHub, as your project last saw it, and every file must be exactly as in your own Git. Otherwise nothing is added.
+- **A number is published once.** If it is taken, the build stops before the tests.
+- **It uses your GitHub Actions minutes**, like the tests on each pull request. Each file stays on GitHub, where only people who can see the project can download it.
+- GitHub never reaches your computer. Nothing is installed until you add it and choose `use`.
 
 ### Keep personal and commercial work apart
 ```bash

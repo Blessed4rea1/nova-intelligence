@@ -1,6 +1,7 @@
 """Numbered releases of NOVA, so that testing and production run code that stays the same.
 
     python -m nova_intelligence.releases make
+    python -m nova_intelligence.releases add FILE
     python -m nova_intelligence.releases list
     python -m nova_intelligence.releases use VERSION --env testing
     python -m nova_intelligence.releases use VERSION --env production
@@ -10,6 +11,9 @@ make copies the code that is committed in Git into a folder of its own. Its numb
 __version__, so change that first. A release never changes. NOVA checks its fingerprints
 each time and refuses to run a damaged one. That shows damage. Someone who can change both
 a file and its fingerprint can hide that.
+
+add takes in a release that GitHub tested and built, which you downloaded. GitHub makes that
+file with pack. It is added only if your own project's Git holds the very same code.
 
 use first backs up the copy's data. Then it tries the release on a throwaway copy of that
 data, and only then does the copy run it. Production takes only what testing uses or used.
@@ -33,10 +37,12 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
+import zlib
 
 from . import backup, command_log, spaces
 from .cie import durable
-from .key_check import git
+from .key_check import CanNotCheck, git
 from .orchestration.tools import visible
 
 PACKAGE = "nova_intelligence"
@@ -45,6 +51,7 @@ VERSION = re.compile(r"(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}")
 LIST, INSTALLED = "release.json", "installed.json"
 COPIES = tuple(name for name in spaces.COPIES if name != spaces.DEVELOPMENT)
 TRIAL_SECONDS = 120
+MAX_PACKED = 50_000_000
 # Starts a release without looking in the current folder or at Python's settings.
 START = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
          "runpy.run_module('{}', run_name='__main__', alter_sys=True)".format(PACKAGE))
@@ -84,15 +91,8 @@ def _digest(data):
 
 
 # ---- releases
-def make(project=None):
-    """Make a release of what is committed. Return ``(version, commit)``."""
-    project = project or os.path.dirname(CODE)
-    if not os.path.exists(os.path.join(project, ".git")):
-        raise ReleaseProblem("{} is not NOVA's Git project. Run this there".format(project))
-    if git(project, "status", "--porcelain", "--", PACKAGE).strip():
-        raise ReleaseProblem("the code has changes that are not committed. Commit them first, "
-                             "so that a release always matches one commit")
-    commit = git(project, "rev-parse", "HEAD").decode("ascii").strip()
+def _committed(project, commit):
+    """Return ``(version, {name: bytes})`` of NOVA's code in one commit."""
     files = {}
     # As they are in Git: line endings must not depend on this computer's settings.
     packed = git(project, "-c", "core.autocrlf=false", "archive", "--format=tar", commit, PACKAGE)
@@ -109,6 +109,33 @@ def make(project=None):
     if not VERSION.fullmatch(version):
         raise ReleaseProblem("__version__ in {}/__init__.py must be a number like 0.2.0".format(
             PACKAGE))
+    return version, files
+
+
+def _project(project):
+    project = project or os.path.dirname(CODE)
+    if not os.path.exists(os.path.join(project, ".git")):
+        raise ReleaseProblem("{} is not NOVA's Git project. Run this there".format(project))
+    return project
+
+
+def _newest(project):
+    """Return ``(version, commit, files)`` of what is committed, if nothing else is there."""
+    if git(project, "status", "--porcelain", "--", PACKAGE).strip():
+        raise ReleaseProblem("the code has changes that are not committed. Commit them first, "
+                             "so that a release always matches one commit")
+    commit = git(project, "rev-parse", "HEAD").decode("ascii").strip()
+    version, files = _committed(project, commit)
+    return version, commit, files
+
+
+def _list(version, commit, files):
+    return json.dumps({"version": version, "commit": commit, "made": int(time.time()),
+                       "files": {name: _digest(data) for name, data in files.items()}},
+                      indent=1, sort_keys=True).encode("ascii")
+
+
+def _save(version, commit, files):
     path = os.path.join(folder(), version)
     if os.path.lexists(path):
         raise ReleaseProblem("version {} was already made, and a release never changes. Give "
@@ -117,11 +144,62 @@ def make(project=None):
     with backup._new_folder(path) as staged:
         for name, data in files.items():
             backup._write(staged, name, data)
-        backup._write(staged, LIST, json.dumps(
-            {"version": version, "commit": commit, "made": int(time.time()),
-             "files": {name: _digest(data) for name, data in files.items()}},
-            indent=1, sort_keys=True).encode("ascii"))
+        backup._write(staged, LIST, _list(version, commit, files))
     return version, commit
+
+
+def make(project=None):
+    """Make a release of what is committed. Return ``(version, commit)``."""
+    return _save(*_newest(_project(project)))
+
+
+def pack(to, project=None):
+    """Write what is committed to a new file in ``to``, for GitHub to publish. Return it."""
+    project = _project(project)
+    version, commit, files = _newest(project)
+    if git(project, "tag", "--list", "v" + version).strip():
+        raise ReleaseProblem("version {} was already published. Give __version__ a new number "
+                             "and commit that".format(version))
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as file:
+        for name, data in [(LIST, _list(version, commit, files)), *files.items()]:
+            file.writestr(name, data)
+    path = os.path.join(to, "nova-{}.zip".format(version))
+    durable.write_new(path, packed.getvalue())
+    return path
+
+
+def add(path, project=None):
+    """Take in a release that GitHub built. Return ``(version, commit)``.
+
+    The file is only believed where this project's own Git says the same: the commit must be
+    part of main on GitHub, and every file must be as it is in that commit."""
+    project, found = _project(project), {}
+    try:
+        with zipfile.ZipFile(path) as file:
+            if sum(member.file_size for member in file.infolist()) > MAX_PACKED:
+                raise ReleaseProblem("{} is too large to be a release".format(path))
+            for member in file.infolist():
+                if member.filename in found:
+                    raise ReleaseProblem("{} is not a release".format(path))
+                found[member.filename] = file.read(member)
+        about_it = json.loads(found.pop(LIST).decode("ascii"))
+        commit = about_it["commit"]
+        if not re.fullmatch("[0-9a-f]{40}", commit):
+            raise ValueError
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, KeyError, TypeError,
+            ValueError, RecursionError) as exc:
+        raise ReleaseProblem("{} is not a release, or it is damaged".format(path)) from exc
+    try:
+        git(project, "merge-base", "--is-ancestor", commit, "origin/main")
+    except CanNotCheck as exc:
+        raise ReleaseProblem("this project doesn't know commit {} as part of main on GitHub. "
+                             "Update it first with: git pull".format(commit[:10])) from exc
+    version, files = _committed(project, commit)
+    if found != files or about_it.get("version") != version:
+        raise ReleaseProblem("{} is not what commit {} holds, so it was not added. Don't use "
+                             "it".format(path, commit[:10]))
+    return _save(version, commit, files)
 
 
 def about(version):
@@ -361,6 +439,19 @@ def _made(args):
     return 0
 
 
+def _packed(args):
+    print("Packed {}".format(visible(pack(args.folder))))
+    return 0
+
+
+def _added(args):
+    version, commit = add(args.file)
+    print("Added version {}. It holds exactly the code of commit {}.".format(
+        version, commit[:10]))
+    print("Next: python -m nova_intelligence.releases use {} --env testing".format(version))
+    return 0
+
+
 def _tell(copy, backups):
     print("A copy of the {} data was tried with it first, and worked.".format(copy)
           if backups else "There was no data to back up. It was tried with an empty folder.")
@@ -392,6 +483,10 @@ def main(argv=None):
                                                  "which one testing and production run.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("make", help="make a release of the code committed in Git")
+    commands.add_parser("pack", help="write the committed code to a file, as GitHub does to "
+                                     "publish it").add_argument("folder")
+    commands.add_parser("add", help="take in a release you downloaded from GitHub"
+                        ).add_argument("file")
     commands.add_parser("list", help="show the releases and who uses them")
     one = commands.add_parser("use", help="update a copy, after a backup and a trial")
     one.add_argument("version")
@@ -405,7 +500,8 @@ def main(argv=None):
     try:
         if args.command == "list":
             return show()
-        work = {"make": _made, "use": _used, "back": _went_back}[args.command]
+        work = {"make": _made, "pack": _packed, "add": _added, "use": _used,
+                "back": _went_back}[args.command]
         with spaces.using(getattr(args, "env", None)):
             return command_log.recorded("release-" + args.command, None, lambda: work(args))
     except KeyboardInterrupt:

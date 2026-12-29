@@ -370,7 +370,7 @@ class TestCode(unittest.TestCase):
         "datetime decimal difflib enum errno fcntl getpass glob hashlib hmac html.parser "
         "http.HTTPStatus http.cookiejar io ipaddress json math msvcrt nova_intelligence os pathlib queue random re tarfile "
         "secrets shutil sqlite3 stat statistics symtable sys tempfile threading time types typing "
-        "unicodedata unittest urllib.error urllib.parse uuid".split())
+        "unicodedata unittest urllib.error urllib.parse uuid zipfile zlib".split())
     BUILT_IN = {"eval", "exec", "__import__"}
     OS = {"system", "popen", "startfile", "fork", "forkpty", "posix_spawn", "posix_spawnp",
           *(kind + end for kind in ("exec", "spawn") for end in (

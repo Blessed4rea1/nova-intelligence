@@ -3,12 +3,15 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -163,6 +166,133 @@ class TestMaking(ReleaseBase):
         self.assertRegex(self.out, r"0\.1\.0 +made .* from commit \w{10}, used by testing\n")
         self.assertRegex(self.out, r"0\.2\.0 +DAMAGED\n")
         self.assertIn("The production copy has no release", self.out)
+
+
+class TestFromGitHub(ReleaseBase):
+    def setUp(self):
+        super().setUp()
+        self.set_main("HEAD~1")  # 0.2.0 is merged, 0.3.0 is not
+        self.addCleanup(key_check.git, self.project, "checkout", "-q", "-f", self.branch)
+        key_check.git(self.project, "checkout", "-q", "--detach", "HEAD~1")
+        self.file = releases.pack(self.data, str(self.project))
+        shutil.rmtree(self.to_spoil("0.2.0"))  # this computer doesn't have it yet
+        self.addCleanup(Path(self.home, "releases", "0.2.0").mkdir, exist_ok=True)
+
+    def set_main(self, commit):
+        self.branch = key_check.git(self.project, "branch", "--show-current").decode().strip()
+        key_check.git(self.project, "update-ref", "refs/remotes/origin/main", commit)
+
+    def add(self, code=0, says=""):
+        with mock.patch.object(releases, "_project", lambda given: str(self.project)):
+            self.assertEqual(self.releases("add", self.file), code, self.err)
+        self.assertIn(says, self.out + self.err)
+
+    def pack(self, change=None, about=None, extra=()):
+        """Write the packed file again, with something else in it."""
+        with zipfile.ZipFile(self.file) as file:
+            found = {name: file.read(name) for name in file.namelist()}
+        found.update(change or {})
+        listed = json.loads(found["release.json"])
+        listed["files"].update({n: hashlib.sha256(d).hexdigest()
+                                for n, d in (change or {}).items()})
+        listed.update(about or {})
+        found["release.json"] = json.dumps(listed).encode()
+        self.file = os.path.join(self.data, "changed.zip")
+        with zipfile.ZipFile(self.file, "w") as file, warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # about a name that is there twice
+            for name, data in [*found.items(), *extra]:
+                file.writestr(name, data)
+
+    def test_a_download_becomes_a_release(self):
+        self.assertEqual(os.path.basename(self.file), "nova-0.2.0.zip")
+        self.add(says="Added version 0.2.0")
+        path = Path(releases.checked("0.2.0"))
+        listed = releases.about("0.2.0")
+        self.assertEqual(listed["commit"], key_check.git(
+            self.project, "rev-parse", "HEAD").decode().strip())
+        for name in listed["files"]:
+            self.assertEqual((path / name).read_bytes(),
+                             key_check.git(self.project, "show", "HEAD:" + name))
+        self.use("0.2.0")
+        self.add(2, "was already made")
+
+    def test_a_changed_file_is_refused(self):
+        name = "nova_intelligence/health.py"
+        for more in ({"change": {name: b"x = 1\n"}},  # with a fingerprint that fits
+                     {"change": {"nova_intelligence/new.py": b""}},
+                     {"change": {"../../evil.py": b""}},
+                     {"about": {"version": "0.9.0"}}):
+            with self.subTest(more):
+                good = self.file
+                self.pack(**more)
+                self.add(2, "is not what commit")
+                self.file = good
+        self.pack(extra=[(name, b"x = 1\n")])
+        self.add(2, "is not a release")
+        self.assertFalse(Path(self.home, "releases", "0.2.0").exists())
+        self.assertEqual(list(Path(self.home).parent.glob("evil.py")), [])
+
+    def test_only_what_was_merged(self):
+        self.set_main("HEAD~1")
+        self.add(2, "Update it first")
+        for commit in ("f" * 40, "HEAD", "--help", 5, None):
+            self.pack(about={"commit": commit})
+            self.add(2)
+
+    def test_what_is_no_release_at_all(self):
+        whole = Path(self.file).read_bytes()
+        for data in (b"", b"hello", whole[:-100], whole[:200] + b"x" * 50 + whole[250:]):
+            Path(self.file).write_bytes(data)
+            self.add(2, "is not a release")
+        with zipfile.ZipFile(self.file, "w") as file:
+            file.writestr("a.txt", b"")
+        self.add(2, "is not a release")
+        with mock.patch.object(releases, "MAX_PACKED", 1000):
+            Path(self.file).write_bytes(whole)
+            self.add(2, "too large")
+        self.file += "x"
+        self.add(2)
+
+    def test_a_number_is_published_once(self):
+        key_check.git(self.project, "tag", "v0.2.0")
+        self.addCleanup(key_check.git, self.project, "tag", "-d", "v0.2.0")
+        with self.assertRaisesRegex(releases.ReleaseProblem, "already published"):
+            releases.pack(self.home, str(self.project))
+        self.assertEqual(list(Path(self.home).glob("*.zip")), [])
+
+
+class TestTheWorkflows(unittest.TestCase):
+    """What GitHub may do. Read as text, as Python has no YAML reader."""
+
+    def setUp(self):
+        folder = PACKAGE.parent / ".github" / "workflows"
+        self.files = {path.name: path.read_text(encoding="utf-8") for path in folder.iterdir()}
+
+    def test_every_action_has_an_exact_version(self):
+        for name, text in self.files.items():
+            for used in re.findall(r"uses:\s*(\S+)", text):
+                self.assertRegex(used, r"^actions/[a-z-]+@[0-9a-f]{40}$", name)
+
+    def test_only_publishing_may_write_and_it_runs_no_code_of_ours(self):
+        self.assertEqual(set(self.files), {"tests.yml", "release.yml"})
+        self.assertNotIn("write", self.files["tests.yml"].split("jobs:")[0])
+        self.assertEqual(re.findall(r"^ +\w+: write", self.files["tests.yml"], re.M), [])
+        before, publish = self.files["release.yml"].split("\n  publish:\n")
+        self.assertEqual(re.findall(r"^ *\S+: write", before, re.M), [])
+        self.assertEqual(re.findall(r"^ *(\S+): write", publish, re.M), ["contents"])
+        self.assertNotIn("checkout", publish)
+        self.assertNotIn("python", publish.split("--notes")[0])
+
+    def test_a_release_starts_by_hand_from_main_after_the_tests(self):
+        text = self.files["release.yml"]
+        self.assertIn("\non:\n  workflow_dispatch:\n\npermissions:", text)
+        self.assertIn("  build:\n    if: github.ref == 'refs/heads/main'\n", text)
+        self.assertIn("    needs: build\n", text)
+        steps = [text.index(step) for step in (
+            "releases pack", "unittest discover", "releases add", "upload-artifact@",
+            "gh release create")]
+        self.assertEqual(steps, sorted(steps))
+        self.assertNotIn("secrets.", text)
 
 
 class TestUsing(ReleaseBase):
