@@ -55,7 +55,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 ## The dashboard
 
-`--dashboard` runs a small web server inside NOVA, for you alone. Anything on this computer can try to reach it, and so can any website you have open. It shows whether NOVA is well, what it did, whether its records are in order, and how CIE's versions compare. You can also ask NOVA something, about a file, a web page or its memory if you like, and approve what it needs for that. It can't change a file, run a program or save a memory yet.
+`--dashboard` runs a small web server inside NOVA, for you alone. Anything on this computer can try to reach it, and so can any website you have open. It shows whether NOVA is well, what it did, whether its records are in order, and how CIE's versions compare. You can also ask NOVA something, about a file, a web page or its memory if you like, or give it a job of up to five steps, and approve what it needs for that. It can't change a file, run a program or save a memory yet.
 
 | Threat | What stops it |
 |---|---|
@@ -68,7 +68,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Text from a model, file or log runs as code in the page | The page only ever adds plain text, and tells the browser to refuse any code or content that isn't NOVA's own |
 | Another site shows the page inside its own, to trick your clicks | The browser is told to refuse it |
 | Another program takes the dashboard's address first and shows a false sign-in page | NOVA refuses to start if the address is taken, and holds it alone while it runs. If NOVA says so, don't type your password there |
-| A page changes a record, CIE's settings or a file | The databases it shows are opened so that SQLite itself refuses to write. Only four kinds of work can be started, by name, and none of them changes a file, promotes or rolls back |
+| A page changes a record, CIE's settings or a file | The databases it shows are opened so that SQLite itself refuses to write. Only five kinds of work can be started, by name, and none of them changes a file, promotes or rolls back |
 | A changed record is shown as if it were true | Nothing a log says is shown unless the whole log passes its check |
 | One space's page shows the other's work | It reads only its own space's folder. The shared log of commands and sign-ins is filtered by space |
 | The page gets round a check the terminal makes | Both use the same commands, in `actions.py`, which never print or read the keyboard themselves. An approval that whoever is asking doesn't handle is refused |
@@ -76,7 +76,9 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Someone else's sign-in sees or approves your work | Work belongs to the sign-in that started it. Signing out, or in again, refuses whatever is waiting and forgets the conversation |
 | An answer pretends to be an approval question | Answers are only ever plain text above the form. The approval box appears below them, only when NOVA's own code asks, and a code typed anywhere else does nothing |
 | The page opens files it shouldn't | It can open only files in the folders named with `--folder` when the dashboard was started. No request can add one, and each file still needs your approval |
-| Many requests at once wear the computer out | One piece of work runs at a time, and any other is refused until it ends |
+| Many requests at once wear the computer out | One piece of work runs at a time. At most five more wait, and any other is refused |
+| Something in the waiting list runs unnoticed | It goes through the same questions when its turn comes. A job runs only after you accept its whole list of steps, and each file or page still needs its own code. Signing out empties the list |
+| Stopping leaves something half done | Stop ends a model's answer at once and throws it away. An action that has begun, such as opening a file, is left to finish, and nothing follows it |
 | Requests that are too large, slow or malformed | Small limits on size and time, and a fixed list of addresses |
 
 All of it is proved by `test_dashboard`, `test_work`, `test_history` and `test_actions`.

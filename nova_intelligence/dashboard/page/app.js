@@ -17,7 +17,8 @@ const ABOUT = {
   web: { label: "Which web page?", note: "NOVA opens only this page and follows no links." },
 };
 let timer = null, page = "ask", show = "all", skip = 0, asked = 0;
-let visit = 0, work = { id: null, seen: 0, busy: false }, shown = null, following = null;
+const NO_WORK = { id: null, seen: 0, begun: false, busy: false };
+let visit = 0, work = NO_WORK, shown = null, following = null, listed = "";
 
 class NotNow extends Error {}
 
@@ -140,35 +141,62 @@ function chooseKind() {
   $("about-part").hidden = !about;
   $("about-label").textContent = about ? about.label : "";
   $("about-note").textContent = about ? about.note : "";
+  $("request-label").textContent = $("kind").value === "do"
+    ? "The job, in your own words. Leave it empty to type the steps yourself." : "Your question";
 }
 
 function clearTalk() {
-  work = { id: null, seen: 0, busy: false };
+  work = NO_WORK;
   $("talk").replaceChildren();
   $("ask-note").textContent = $("request").value = $("about").value = "";
-  drawState(null);
+  drawState({ waiting: [] });
 }
 
 function drawWork(found, sent) {
   if (sent !== work.id) return;  // something newer has begun since
   if (found.id === null) {
-    work = { id: null, seen: 0, busy: false };
+    work = { ...NO_WORK, busy: found.busy };
   } else {
-    if (found.id !== work.id) {  // the page was loaded again, or this one has just begun
-      work = { id: found.id, seen: 0, busy: true };
+    if (found.id !== work.id || !work.begun) {  // it has just begun, or the page was loaded again
+      work = { id: found.id, seen: 0, begun: true, busy: true };
       $("talk").append(make("p", found.request, "mine"));
     }
     const fresh = found.lines.slice(Math.max(0, work.seen - (found.count - found.lines.length)));
     $("talk").append(...fresh.map((line) => make("p", line.text.trim(), line.kind)));
     if (fresh.length) $("working").scrollIntoView({ block: "nearest" });
     work.seen = Math.max(work.seen, found.count);
-    work.busy = found.busy;
+    work.busy = found.busy || found.waiting.length > 0;
+    if (!found.busy && found.next) work = { ...NO_WORK, id: found.next, busy: true };
   }
-  drawState(found.question || null);
+  drawState(found);
 }
 
-function drawState(question) {
-  $("send").disabled = $("fresh").disabled = work.busy;
+function drawLists(found) {
+  const now = JSON.stringify([found.busy && found.steps, found.step, found.waiting]);
+  if (now === listed) return;  // or a button would change under the pointer
+  listed = now;
+  const steps = (found.busy && found.steps) || [];
+  $("steps").hidden = steps.length === 0;
+  $("steps").replaceChildren(...steps.map((text, number) => {
+    const at = number + 1 < found.step ? "Done" : number + 1 === found.step ? "Now" : "Next";
+    return make("li", at + ": " + text, at === "Now" ? "now" : "soft");
+  }));
+  $("line").hidden = found.waiting.length === 0;
+  $("waiting").replaceChildren(...found.waiting.map((one) => {
+    const line = make("li"), remove = make("button", "Remove", "quiet");
+    remove.setAttribute("aria-label", "Remove: " + one.request);
+    remove.addEventListener("click", () => stop(one.id, remove));
+    line.append(make("span", one.request), remove);
+    return line;
+  }));
+}
+
+function drawState(found) {
+  const question = found.question || null;
+  drawLists(found);
+  $("fresh").disabled = work.busy;
+  $("stop").hidden = !(work.begun && found.busy);
+  if ($("stop").hidden) $("stop").disabled = false;
   $("working").textContent = work.busy && !question ? "NOVA is working…" : "";
   $("needs").hidden = !question || page === "ask";
   document.title = question ? "Your answer is needed - NOVA" : "NOVA";
@@ -203,7 +231,8 @@ const QUESTIONS = {
   pick(question) {
     const box = make("section"), choices = make("div", undefined, "choices");
     choices.append(...question.options.map((option) => {
-      const button = make("button", option.name + ": " + option.about, "quiet");
+      const button = make("button",
+        (option.name.length > 1 ? option.name + ": " : "") + option.about, "quiet");
       button.addEventListener("click", () => reply(question, option.name));
       return button;
     }));
@@ -225,6 +254,12 @@ const QUESTIONS = {
     return box;
   },
 };
+
+async function stop(id, button) {
+  button.disabled = true;
+  if (!await attempt(() => call("POST", "/api/stop", { id }))) button.disabled = false;
+  follow();
+}
 
 async function reply(question, text) {
   const buttons = $("question").querySelectorAll("button");
@@ -256,6 +291,7 @@ async function follow() {  // until the work ends, on whichever page
       const found = await call("POST", "/api/work", { id: sent, after: work.seen }, true);
       if (mine !== visit) return;
       drawWork(found, sent);
+      if (work.id !== sent) pause = 0;  // the next one has begun
     } catch (error) {
       if (!(error instanceof NotNow)) throw error;
       if (mine !== visit) return;
@@ -434,14 +470,13 @@ $("ask").addEventListener("submit", async (event) => {
   $("send").disabled = true;
   const found = await attempt(() => call("POST", "/api/ask", {
     kind, request, about: ABOUT[kind] ? $("about").value : null }));
-  $("send").disabled = work.busy;
+  $("send").disabled = false;
   if (!found) return;
-  work = { id: found.id, seen: 0, busy: true };
-  $("talk").append(make("p", request, "mine"));
   $("request").value = "";
-  drawState(null);
+  work = { ...work, busy: true };  // follow() finds it, after what is already there
   follow();
 });
+$("stop").addEventListener("click", () => stop(work.id, $("stop")));
 $("fresh").addEventListener("click", async () => {
   if (await attempt(() => call("POST", "/api/forget", {}))) clearTalk();
 });

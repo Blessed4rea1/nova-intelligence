@@ -112,9 +112,20 @@ class User:
         for name, about in options.items():
             self.say("  {:<9} {}".format(name, about))
 
-    def pick(self, prompt, options):
-        """Return the user's choice from ``options``, "y" for the suggested one or "q"."""
+    def pick(self, prompt, options, title):
+        """Return the user's choice: a name in ``options`` or "q". A front end that can show
+        them needs only the title. The prompt says it all, and may offer short forms."""
         return self.ask(prompt)
+
+    def folder(self):
+        """Where a file is that the user names without its folder."""
+        return "."
+
+    def steps(self, names):
+        """The user accepted these steps, and they are about to run."""
+
+    def at(self, number):
+        """Step ``number`` begins, counted from 1. One past the last: all are done."""
 
     def secret(self, prompt):
         """Like ``ask``, for a password. It must never be shown or kept."""
@@ -183,7 +194,7 @@ def choose(route, user):
               if route.agent else "Type an agent's name, or q to cancel: ")
     for _ in range(CONFIRM_TRIES):
         reply = user.pick(prompt, {name: AGENTS[name] for name in (
-            *route.options, *AGENTS)}).strip().lower()
+            *route.options, *AGENTS)}, "Which agent should do it?").strip().lower()
         if reply in ("q", "quit"):
             return None
         if reply in ("y", "yes") and route.agent:
@@ -658,7 +669,7 @@ def type_plan(user):
             user.say("That can't be used: {}.".format(exc))
             continue
         steps.append(step)
-    return jobs.make_plan(steps) if steps else None
+    return jobs.make_plan(steps, folder=user.folder()) if steps else None
 
 
 def suggest_plan(args, user, provider, request):
@@ -680,7 +691,8 @@ def suggest_plan(args, user, provider, request):
     if len(steps) == 1:  # the user's own words: the model may shorten them to "fix it"
         steps = [(steps[0][0], " ".join(jobs.short_names(request).split()), None)]
     try:
-        plan = jobs.make_plan([(kind, value, None) for kind, value in opened] + steps)
+        plan = jobs.make_plan([(kind, value, None) for kind, value in opened] + steps,
+                              folder=user.folder())
     except jobs.PlanProblem as exc:
         user.say("The model's plan can't be used: {}.".format(exc))
         return None
@@ -718,8 +730,10 @@ def accept_plan(plan, user):
         if plan is None:
             return None
         show_plan(plan, user)
-        reply = user.ask("Type y to run these steps, e to type your own, or q to cancel: "
-                         ).strip().lower()
+        reply = user.pick(
+            "Type y to run these steps, e to type your own, or q to cancel: ",
+            {"y": "Run these steps", "e": "Type my own steps"},
+            "Should NOVA run these steps?").strip().lower()
         if reply in ("y", "yes"):
             return plan
         if reply in ("q", "quit"):
@@ -741,10 +755,12 @@ def run_job(args, user, provider, plan):
         def execute(agent, task_input):
             return run_task(runtime, authority, Task(
                 "{}-{}".format(job, number), agent, task_input, {}), user)
+        user.steps(["{}: {}".format(step.helper, printable(step.job)) for step in plan])
         try:
             for number, result, complete in jobs.run_plan(plan, execute):
                 step = plan[number - 1]
                 if result is None:
+                    user.at(number)
                     user.say("\n--- Step {} of {}: {} ---".format(number, len(plan), step.helper))
                 elif step.helper in jobs.OPENS:
                     user.say("Opened {}: {:,} characters.".format(
@@ -760,6 +776,7 @@ def run_job(args, user, provider, plan):
                 number, len(plan), printable(str(exc)).rstrip("."),
                 "The answers above are all there is." if labels else "There is no answer."))
             return 1
+    user.at(len(plan) + 1)
     user.say("\nThe job is done.")
     if len(labels) > 1:
         user.say("The last answer builds on the ones before it, so read those too.")

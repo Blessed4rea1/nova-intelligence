@@ -242,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                 or (not isinstance(about, str) or len(about) > MAX_ABOUT if KINDS[kind]
                     else about is not None)):
             raise Refused(400, "That request can't be used.")
-        if not request.strip():
+        if not request.strip() and kind != "do":  # then you type the steps yourself
             raise Refused(400, "Type a question first.")
         if about is not None and not about.strip():
             raise Refused(400, "Name the file or the address too.")
@@ -250,7 +250,8 @@ class Handler(BaseHTTPRequestHandler):
             work = self.server.desk.start(
                 self.owner, lambda: self.server.signin.holds(self.owner), kind, request, about)
         except Busy:
-            raise Refused(409, BUSY) from None
+            raise Refused(409, "Five requests are waiting already. Let one finish first."
+                          ) from None
         if work is None:
             raise Refused(401, "Sign in first.")
         self._send(200, {"id": work})
@@ -271,22 +272,28 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(409, "NOVA is no longer asking that.")
         self._send(200, {})
 
+    def stop(self, body):
+        work = body.get("id")
+        if set(body) != {"id"} or not isinstance(work, str):
+            raise Refused(400, "That request can't be used.")
+        if not self.server.desk.stop(self.owner, work):
+            raise Refused(409, "That has ended already.")
+        self._send(200, {})
+
     def forget(self, body):
         try:
             self.server.desk.forget()
         except Busy:
-            raise Refused(409, BUSY) from None
+            raise Refused(409, "NOVA is still working. Stop that first.") from None
         self._send(200, {})
-
-
-BUSY = "NOVA is still working on the last request."
 
 
 ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"): Handler.sign_out,
            ("GET", "/api/health"): Handler.health, ("POST", "/api/activity"): Handler.activity,
            ("GET", "/api/records"): Handler.records, ("GET", "/api/cie"): Handler.cie,
            ("POST", "/api/ask"): Handler.ask, ("POST", "/api/work"): Handler.work,
-           ("POST", "/api/answer"): Handler.answer, ("POST", "/api/forget"): Handler.forget}
+           ("POST", "/api/answer"): Handler.answer, ("POST", "/api/stop"): Handler.stop,
+           ("POST", "/api/forget"): Handler.forget}
 
 
 def run(server):

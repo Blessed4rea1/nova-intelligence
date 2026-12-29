@@ -1,5 +1,5 @@
 """Asking NOVA from the dashboard: only its owner sees it, only a fresh code approves, one thing
-runs at a time, and nothing of it is kept."""
+runs at a time while others wait, stopping stops, and nothing of it is kept."""
 import json
 import os
 import threading
@@ -40,7 +40,7 @@ class WorkBase(ServerBase):
         self.note = os.path.join(self.data, "note.txt")
         Path(self.note).write_text("The rent is 700 euros.", encoding="utf-8")
         self.server.desk = work.Desk(self.provider, self.data, None, [self.data])
-        self.mine = self.enter()
+        self.mine, self.last = self.enter(), None
 
     def settle(self):
         found = self.server.desk.close()
@@ -58,10 +58,11 @@ class WorkBase(ServerBase):
     def start(self, request, kind="ask", about=None):
         status, found = self.post("/api/ask", {"kind": kind, "request": request, "about": about})
         self.assertEqual(status, 200, found)
-        return found["id"]
+        self.last = found["id"]
+        return self.last
 
     def look(self, who=None, after=0, id=None):
-        status, found = self.post("/api/work", {"id": id, "after": after}, who)
+        status, found = self.post("/api/work", {"id": id or self.last, "after": after}, who)
         self.assertEqual(status, 200, found)
         return found
 
@@ -245,7 +246,7 @@ class TestOwner(WorkBase):
             with self.subTest(how):
                 self.start("What is the rent?", "read", self.note)
                 question = self.question()
-                held, old = self.server.desk._work, self.mine
+                held, old = self.server.desk._running, self.mine
                 if how == "out":
                     self.assertEqual(self.post("/api/sign-out", {})[0], 200)
                     held.join()
@@ -264,18 +265,17 @@ class TestOwner(WorkBase):
         self.start(GENERAL)
         self.reply(self.question(), "llm")
         self.assertTrue(provider.began.wait(20))
-        held = self.server.desk._work
+        held = self.server.desk._running
         self.mine = self.enter()
-        self.assertEqual(self.post("/api/ask", {
-            "kind": "ask", "request": "x", "about": None})[0], 409)  # it is still finishing
-        provider.go.set()
         held.join()
+        self.assertFalse(held.busy)  # it doesn't wait for the model
+        provider.go.set()
         self.assertNotIn(PRIVATE, str(self.look()) + str(held._lines))
         self.assertEqual(self.server.desk._talk, [])
 
     def test_a_start_that_loses_the_race_with_signing_out(self):
         self.assertIsNone(self.server.desk.start("old", lambda: False, "ask", "x", None))
-        self.assertIsNone(self.server.desk._work)
+        self.assertEqual(self.server.desk._works, [])
         with mock.patch.object(self.server.signin, "holds", return_value=False):
             self.assertEqual(self.post("/api/ask", {
                 "kind": "ask", "request": "x", "about": None})[0], 401)
@@ -288,11 +288,46 @@ class TestOwner(WorkBase):
 
     def test_one_thing_at_a_time(self):
         self.start(DEBUG)
-        question = self.question()
+        first, question = self.last, self.question()
+        waiting = [self.start("x{}".format(n)) for n in range(work.MAX_WAITING)]
         self.assertEqual(self.post("/api/ask", {
             "kind": "ask", "request": "x", "about": None})[0], 409)
         self.assertEqual(self.post("/api/forget", {})[0], 409)
-        self.assertEqual(self.look()["question"], question)
+        found = self.look(id=first)
+        self.assertEqual(found["question"], question)
+        self.assertEqual([one["id"] for one in found["waiting"]], waiting)
+        self.assertIsNone(found["next"])
+        self.assertIsNone(self.look(id=waiting[0])["id"])  # nothing of it has run
+        self.assertEqual(self.post("/api/stop", {"id": waiting[0]})[0], 200)
+        self.reply(question, "q")
+        self.last = waiting[1]
+        self.question()
+        found = self.look(id=first)
+        self.assertEqual((found["busy"], found["next"]), (False, waiting[1]))
+        self.assertEqual([one["id"] for one in found["waiting"]], waiting[2:])
+        self.assertEqual(self.provider.sent, [])
+
+    def test_signing_out_empties_the_list(self):
+        self.start(DEBUG)
+        self.question()
+        self.start("What is the rent?", "read", self.note)
+        held = list(self.server.desk._works)
+        self.post("/api/sign-out", {})
+        held[0].join()
+        self.assertEqual([one.busy and not one.waiting for one in held], [False, False])
+        self.assertEqual([one.request for one in held], ["", ""])
+        self.mine = self.enter()
+        self.assertEqual((self.look()["id"], self.look()["waiting"]), (None, []))
+        self.start(DEBUG)
+        self.assertEqual(self.question()["kind"], "pick")  # and the next one can begin
+
+    def test_only_the_newest_are_kept(self):
+        with mock.patch.object(work, "MAX_KEPT", 2):
+            for _ in range(4):
+                self.start("x" * 2 * actions.MAX_INPUT_BYTES)
+                self.end()
+        self.assertEqual(len(self.server.desk._works), 2)
+        self.assertEqual(self.look()["id"], self.last)
 
     def test_waiting_does_not_keep_the_sign_in_alive(self):
         self.start(DEBUG)
@@ -306,10 +341,148 @@ class TestOwner(WorkBase):
     def test_stopping_the_server_refuses_what_waits(self):
         self.start("What is the rent?", "read", self.note)
         self.question()
-        held = self.server.desk._work
+        held = self.server.desk._running
         self.server.shutdown()
         self.server.server_close()
         self.assertFalse(held.busy)
+        self.assertEqual(self.provider.sent, [])
+
+
+class TestStopping(WorkBase):
+    def stop(self, id=None):
+        return self.post("/api/stop", {"id": id or self.last})[0]
+
+    def test_a_question_that_waits(self):
+        self.start("What is the rent?", "read", self.note)
+        question = self.question()
+        self.assertEqual(self.stop(), 200)
+        self.assertEqual(self.reply(question, question["code"]), 409)
+        self.assertIn("Stopped.", self.end())
+        self.assertEqual(self.stop(), 409)
+        self.assertEqual(self.provider.sent, [])
+
+    def test_a_model_is_not_waited_for_and_its_answer_is_gone(self):
+        provider = self.use(Slow(PRIVATE, "after"))
+        self.start(GENERAL)
+        self.reply(self.question(), "llm")
+        self.assertTrue(provider.began.wait(20))
+        self.assertEqual(self.stop(), 200)
+        self.assertTrue(self.end().endswith("Stopped."))
+        self.assertFalse(provider.go.is_set())
+        provider.go.set()
+        self.use(Local("after"))
+        self.start(GENERAL)
+        self.reply(self.question(), "llm")
+        self.assertIn("after", self.end())
+        self.assertNotIn(PRIVATE, str(self.server.desk._talk))
+
+    def test_an_action_that_has_begun_ends_and_nothing_follows(self):
+        began, go, ended = threading.Event(), threading.Event(), threading.Event()
+        run = actions.ReadFile.run
+
+        def slow(*args, **kwargs):
+            began.set()
+            go.wait(20)
+            try:
+                return run(*args, **kwargs)
+            finally:
+                ended.set()
+        with mock.patch.object(actions.ReadFile, "run", slow):
+            self.start("What is the rent?", "read", self.note)
+            question = self.question()
+            self.reply(question, question["code"])
+            self.assertTrue(began.wait(20))
+            self.assertEqual(self.stop(), 200)
+            threading.Event().wait(0.6)  # time.sleep is a stand-in here
+            self.assertTrue(self.look()["busy"])
+            go.set()
+            self.assertTrue(self.end().endswith("Stopped."))
+        self.assertTrue(ended.is_set())
+        self.assertEqual(self.provider.sent, [])
+
+    def test_nothing_is_said_or_asked_after_it(self):
+        found = work.Work("o", "r", None, None, [])
+        found._question = {"id": "x", "kind": "ask"}
+        found.stop()
+        self.assertIsNone(found.look(0)["question"])  # not only when its thread wakes up
+        self.assertFalse(found.answer("x", "yes"))
+        for call in (lambda: found.say("x"), lambda: found.problem("x"),
+                     lambda: found.ask("x"), lambda: found.pick("x", {}, "x"),
+                     lambda: found.approve(mock.Mock(text=lambda: "x"))):
+            self.assertRaises(KeyboardInterrupt, call)
+        found._end("say", "Stopped.")
+        self.assertEqual([line["text"] for line in found.look(0)["lines"]], ["Stopped."])
+        found.close()
+        found._end("say", "Stopped.")
+        self.assertEqual(found._lines, [])
+
+    def test_requests_that_are_not_right(self):
+        for body in ({}, {"id": 1}, {"id": None}, {"id": "x", "more": 1}):
+            with self.subTest(body):
+                self.assertEqual(self.post("/api/stop", body)[0], 400)
+        self.assertEqual(self.stop("unknown"), 409)
+
+    def test_only_the_owner_can(self):
+        self.start(DEBUG)
+        self.question()
+        self.assertFalse(self.server.desk.stop("another", self.last))
+        self.assertTrue(self.look()["busy"])
+
+
+class TestJobs(WorkBase):
+    def steps(self, *steps):
+        """Start a job with these steps, up to the question whether to run them."""
+        self.start("", "do")
+        for step in steps + ("",):
+            question = self.question()
+            self.assertEqual(question["kind"], "ask")
+            self.assertEqual(self.reply(question, step), 200)
+            self.until(lambda f: not f["question"] or f["question"]["id"] != question["id"])
+        return self.question()
+
+    def test_steps_show_how_far_it_is(self):
+        provider = self.use(Slow("700 euros\nQUOTE: The rent is 700 euros.", "Dear Ann"))
+        question = self.steps("read: note.txt", "reader: What is the rent?", "writer: Tell Ann")
+        self.assertEqual([o["name"] for o in question["options"]], ["y", "e"])
+        self.assertEqual(self.look()["steps"], [])
+        self.assertEqual(self.reply(question, "y"), 200)
+        question = self.question()
+        self.assertEqual(question["kind"], "approve")  # accepting the steps opens no file
+        found = self.look()
+        self.assertEqual((len(found["steps"]), found["step"]), (3, 1))
+        self.assertIn(self.note, found["steps"][0])  # in the folder of the dashboard
+        self.assertEqual(self.reply(question, question["code"]), 200)
+        self.assertTrue(provider.began.wait(20))
+        self.assertEqual(self.look()["step"], 2)
+        provider.go.set()
+        text = self.end()
+        self.assertIn("The job is done.", text)
+        self.assertIn("Dear Ann", text)
+        self.assertEqual(self.look()["step"], 4)
+        self.assertEqual(self.look()["request"], work.OWN_STEPS)
+
+    def test_a_suggested_file_is_looked_for_in_the_folder_of_the_dashboard(self):
+        self.use(Local("1. reader: find the rent"))
+        self.start("Read note.txt and find the rent", "do")
+        self.question()
+        self.assertIn("1. read: " + self.note, self.look()["lines"][-3]["text"]
+                      + self.look()["lines"][-2]["text"] + self.look()["lines"][-1]["text"])
+        self.assertEqual(self.look()["lines"][0]["text"], "Planning...")
+
+    def test_stopping_between_steps(self):
+        provider = self.use(Slow("one", "two"))
+        self.reply(self.steps("writer: Thank Bo", "writer: Tell Ann"), "y")
+        self.assertTrue(provider.began.wait(20))
+        self.assertEqual(len(self.look()["steps"]), 2)
+        self.assertEqual(self.post("/api/stop", {"id": self.last})[0], 200)
+        text = self.end()
+        provider.go.set()
+        self.assertTrue(text.endswith("Stopped."))
+        self.assertNotIn("Step 2 of 2", text)
+
+    def test_nothing_runs_unless_the_steps_are_accepted(self):
+        self.reply(self.steps("writer: Thank Bo"), "q")
+        self.assertIn("Cancelled. Nothing was run.", self.end())
         self.assertEqual(self.provider.sent, [])
 
 

@@ -98,12 +98,12 @@ def not_possible(request):
     return list(dict.fromkeys(w.lower() for w in ACTIONS.findall(SOURCES.sub("", request))))
 
 
-def make_plan(steps, finished=True):
+def make_plan(steps, finished=True, folder="."):
     """Check ``(helper, job, uses)`` steps and return the plan, or raise PlanProblem.
 
     If uses is None, reader and analyst get the files and pages themselves: another step's
     answer may leave out what they need. Other steps get everything not used so far.
-    finished=False allows more steps to follow.
+    finished=False allows more steps to follow. folder is where a plain file name is.
     """
     if not 1 <= len(steps) <= MAX_PLAN_STEPS:
         raise PlanProblem("a job needs 1 to {} steps, counting each file and page".format(
@@ -124,7 +124,7 @@ def make_plan(steps, finished=True):
                 refuse("{} can't use an earlier step".format(helper))
             uses = ()
             if helper == "read":
-                job = os.path.abspath(job.strip('"'))
+                job = os.path.abspath(os.path.join(folder, job.strip('"')))
         else:
             opened = [n for n, step in enumerate(plan, 1) if step.helper in OPENS]
             if uses is None:

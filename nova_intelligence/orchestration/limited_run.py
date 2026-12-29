@@ -6,6 +6,19 @@ import time
 # Waiting in short steps keeps Ctrl+C working on Windows, where one long wait
 # can't be interrupted.
 WAIT_STEP_SECONDS = 0.25
+_thread = threading.local()
+
+
+def stop_when(asked):
+    """Give the present thread its own Ctrl+C: once ``asked()`` is true, its runs that may be
+    stopped end with KeyboardInterrupt."""
+    _thread.asked = asked
+
+
+def _stop_if_asked():
+    asked = getattr(_thread, "asked", None)
+    if asked is not None and asked():
+        raise KeyboardInterrupt
 
 
 class LimitedRun:
@@ -32,8 +45,13 @@ class LimitedRun:
             self._settled.wait()  # the late record follows the timeout's own
             self._on_late(self._result)
 
-    def run(self, seconds):
-        """Return the result, or None if time ran out and the run was abandoned."""
+    def run(self, seconds, may_stop=False):
+        """Return the result, or None if time ran out and the run was abandoned.
+
+        may_stop: ``stop_when`` applies. Leave it out for anything that acts, because
+        nobody would hear how an action ended."""
+        if may_stop:
+            _stop_if_asked()  # before anything has begun
         deadline = time.monotonic() + seconds
         try:
             try:
@@ -42,6 +60,8 @@ class LimitedRun:
                 self._done.set()  # so nothing is running
                 raise
             while True:
+                if may_stop:
+                    _stop_if_asked()
                 left = deadline - time.monotonic()
                 if left <= 0 or self._done.wait(min(left, WAIT_STEP_SECONDS)):
                     break

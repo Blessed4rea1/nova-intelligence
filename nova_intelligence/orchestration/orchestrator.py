@@ -244,7 +244,7 @@ class Orchestrator:
         started = time.perf_counter()
         try:
             try:
-                result = call.run(limit)
+                result = call.run(limit, may_stop=True)
             except RuntimeError:  # its thread could not start
                 result = self._failure(task, "AGENT_EXECUTION_FAILED",
                                        "Agent execution failed")
