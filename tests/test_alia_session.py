@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence.alia.client import ALIAHTTPClient, ALIATimeoutError
 from nova_intelligence.alia.process import ALIAProcessError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
@@ -106,9 +107,9 @@ class TestCommand(SessionBase):
         provider.found = found or Local.found
         hidden = mock.Mock(side_effect=list(passwords))
         real = ALIASession
-        with mock.patch.object(nova, "sandbox_manager", return_value=self.manager), \
+        with mock.patch.object(actions, "sandbox_manager", return_value=self.manager), \
                 mock.patch.object(nova.getpass, "getpass", hidden), \
-                mock.patch.object(nova, "ALIASession", lambda m: real(m, timeout)):
+                mock.patch.object(actions, "ALIASession", lambda m: real(m, timeout)):
             code = self.run_nova(questions[0], "--alia", str(self.alia),
                                  replies=[*questions[1:], ""], provider=provider)
         self.hidden = hidden

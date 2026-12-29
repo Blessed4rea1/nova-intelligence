@@ -11,6 +11,7 @@ from unittest import mock
 
 from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence.orchestration import (ContextAuthority, FetchPage, Task, ToolRefused,
                                              ToolRegistry, web)
 from nova_intelligence.orchestration.web_text import decode, page_text
@@ -457,7 +458,7 @@ class TestCommand(FileBase):
         moves = [reply("", "302 Found", Location="https://a{}.example/".format(n))
                  for n in range(9)]
         self.assertEqual(self.run_nova(*moves), 1)
-        self.assertEqual(len(self.prompts), nova.MAX_SITES)
+        self.assertEqual(len(self.prompts), actions.MAX_SITES)
         self.assertIn("keeps moving", self.out)
 
     def test_problems_come_before_the_question(self):

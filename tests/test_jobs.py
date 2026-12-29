@@ -8,6 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence.orchestration import FetchPage, Memories, TaskLog
 from nova_intelligence.orchestration.jobs import (HELPERS, JobStopped, PlanProblem, Step,
                                                   make_plan, material_for, not_possible,
@@ -387,13 +388,13 @@ class TestCommand(FileBase):
 
     def test_only_tools_that_look_are_there(self):
         seen = []
-        real = nova.NovaRuntime
+        real = actions.NovaRuntime
 
         def runtime(*args, **kw):
             seen.append(set(kw["tools"].names))
             return real(*args, **kw)
         Memories(os.path.join(self.top, "nova_memory.db")).add("x")
-        with mock.patch.object(nova, "NovaRuntime", runtime):
+        with mock.patch.object(actions, "NovaRuntime", runtime):
             self.job("x " + self.sales, "1. analyst: x", "ok")
             self.assertEqual(seen, [set(), {"tool:read_file"}])
             self.job("x", "1. writer: x", "ok")

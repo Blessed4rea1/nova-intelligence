@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence import backup, spaces
 from nova_intelligence.orchestration import TaskLog
 from tests.test_ask import CODE, DEBUG, AskBase, Local
@@ -96,7 +97,7 @@ class TestCommandLog(AskBase):
             self.nova("x")
         args, = choose.call_args.args
         plain = {"request", "file", "folder", "model", "data", "space"}
-        self.assertEqual(set(vars(args)) - plain, set(nova.COMMANDS))
+        self.assertEqual(set(vars(args)) - plain, set(actions.COMMANDS))
 
     def test_it_can_be_checked_and_backed_up_like_any_other(self):
         self.nova("--verify")

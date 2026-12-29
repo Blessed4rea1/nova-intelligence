@@ -71,9 +71,10 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A page changes a record, CIE's settings or a file | The databases it shows are opened so that SQLite itself refuses to write, and no request can start a task, promote or roll back |
 | A changed record is shown as if it were true | Nothing a log says is shown unless the whole log passes its check |
 | One space's page shows the other's work | It reads only its own space's folder. The shared log of commands and sign-ins is filtered by space |
+| The page gets round a check the terminal makes | Both use the same commands, in `actions.py`, which never print or read the keyboard themselves. An approval that whoever is asking doesn't handle is refused |
 | Requests that are too large, slow or malformed | Small limits on size and time, and a fixed list of addresses |
 
-All of it is proved by `test_dashboard` and `test_history`.
+All of it is proved by `test_dashboard`, `test_history` and `test_actions`.
 
 **What this doesn't stop:** the sign-in keeps out websites and other Windows accounts. It can't keep out a program running as you, or someone at your unlocked computer: either can delete the password file and choose a new password, or use the commands without one. A browser extension you allow on every site can read the page. Another program on this computer can also keep the sign-in waiting with wrong guesses. Starting the dashboard again ends the wait.
 
