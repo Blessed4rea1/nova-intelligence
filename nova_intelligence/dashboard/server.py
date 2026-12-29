@@ -13,13 +13,15 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from nova_intelligence import command_log, health, history
+from nova_intelligence import command_log, health, history, spaces
 from nova_intelligence.dashboard.signin import SignIn
 from nova_intelligence.dashboard.work import KINDS, MUST, NO, Busy, Desk, Unusable
 from nova_intelligence.providers import ProviderError
 
 HOST, PORT = "127.0.0.1", 8642
-COOKIE = "nova_dashboard"
+PORTS = {spaces.DEVELOPMENT: PORT, "testing": 8643, "production": 8644}
+COOKIE = "nova_dashboard"  # and the copy, as a browser gives one address's cookies to every port
+MARK = b'<span class="copy">development</span>'  # where the page says which copy it is
 MAX_BODY, SECONDS = 4096, 10.0
 LONGER = {"/api/ask": 32768}  # more than NOVA takes, so that it can say so itself
 MAX_ABOUT = 2000
@@ -57,10 +59,12 @@ class Dashboard(ThreadingHTTPServer):
         self.provider, self.data, self.space = provider, data, space
         self.signin = signin or SignIn(self._record)
         self.desk = Desk(provider, data, space, folders)
-        self.files = {}
+        self.cookie, self.files = "{}_{}".format(COOKIE, spaces.copy()), {}
         for address, (name, kind) in FILES.items():
             with open(os.path.join(PAGE, name), "rb") as file:
-                self.files[address] = file.read(), kind + "; charset=utf-8"
+                self.files[address] = (file.read().replace(MARK, MARK.replace(
+                    spaces.DEVELOPMENT.encode(), spaces.copy().encode())),
+                    kind + "; charset=utf-8")
         super().__init__((HOST, port), Handler)
         self.name = "{}:{}".format(HOST, self.server_port)
         self.origin = "http://" + self.name
@@ -192,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _check_signed_in(self):
-        cookies = re.findall(r"(?:^|;\s*){}=([^;]*)".format(COOKIE), self._one("Cookie") or "")
+        cookies = re.findall(r"(?:^|;\s*){}=([^;]*)".format(self.server.cookie), self._one("Cookie") or "")
         if len(cookies) != 1 or not self.server.signin.allows(
                 cookies[0], self._one("X-Nova-Token"), used=self._one("X-Nova-Auto") is None):
             raise Refused(401, "Sign in first.")
@@ -211,13 +215,14 @@ class Handler(BaseHTTPRequestHandler):
                           Retry_After=str(wait))
         self.server.desk.close()
         self._send(200, {"token": found[1]}, **{
-            "Set-Cookie": "{}={}; Path=/; HttpOnly; SameSite=Strict".format(COOKIE, found[0])})
+            "Set-Cookie": "{}={}; Path=/; HttpOnly; SameSite=Strict".format(
+                self.server.cookie, found[0])})
 
     def sign_out(self, body):
         self.server.signin.sign_out()
         self.server.desk.close()
         self._send(200, {}, **{"Set-Cookie": "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
-                               .format(COOKIE)})
+                               .format(self.server.cookie)})
 
     def health(self, body):
         found = health.look(self.server.provider, self.server.data)

@@ -1,7 +1,7 @@
 """Records the commands that are not tasks: --backup, --restore and --verify, each start of the
 dashboard and each sign-in to it, and every command refused because of the two spaces.
 
-They go in a task log of their own, next to spaces.json, and not in the folder they are
+They go in a task log of their own, next to spaces.json (each copy of NOVA has one), and not in the folder they are
 about: a check must change nothing there, and a refused command may touch neither space.
 Only the command, the space and the result are kept, never a path or any other text.
 
@@ -24,7 +24,7 @@ USER = "local-user"
 
 
 def folder():
-    return os.path.dirname(spaces.FILE)
+    return spaces.home()
 
 
 def _open():

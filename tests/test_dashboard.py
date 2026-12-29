@@ -518,7 +518,7 @@ class TestCommand(Base):
                 mock.patch.object(server.webbrowser, "open") as self.opened, \
                 mock.patch.object(server.Dashboard, "serve_forever",
                                   side_effect=KeyboardInterrupt) as self.served, \
-                mock.patch.object(server.Dashboard.__init__, "__defaults__", (None, port, None)):
+                mock.patch.dict(server.PORTS, dict.fromkeys(server.PORTS, port)):
             code = self.run_nova("--dashboard", *args, provider=Local())
         self.assertEqual(typed, [])
         return code
@@ -561,7 +561,7 @@ class TestCommand(Base):
 
     def test_the_real_port(self):
         self.assertEqual((server.HOST, server.PORT), ("127.0.0.1", 8642))
-        self.assertIs(server.Dashboard.__init__.__defaults__[1], server.PORT)
+        self.assertEqual(server.PORTS, {"development": 8642, "testing": 8643, "production": 8644})
 
 
 if __name__ == "__main__":

@@ -853,8 +853,9 @@ def restore_backup(args, user):
     user.say("This is NOVA's data as it was on {}. Anything newer is not in it.".format(
         time.strftime("%Y-%m-%d at %H:%M", time.localtime(made))))
     user.say("To use it, add this to your commands: " + (
-        "--space " + args.space if args.space else "--data \"{}\"".format(
-            printable(os.path.abspath(args.data)))))
+        " ".join((["--env " + spaces.copy()] if spaces.copy() != spaces.DEVELOPMENT else [])
+                 + (["--space " + args.space] if args.space else []))
+        or "--data \"{}\"".format(printable(os.path.abspath(args.data)))))
     return 0
 
 
@@ -877,6 +878,8 @@ def handle(args, user, provider):
                  if getattr(args, name) is not None and getattr(args, name) is not False]
         command_log.refused((given or ["ask"])[0], args.space)
         raise
+    if args.env is not None:
+        user.say("Copy: {}".format(args.env))
     if args.space is not None:
         user.say("Space: {}".format(args.space))
     if args.restore is not None:  # the one command whose folder must not exist yet
@@ -951,13 +954,14 @@ def handle(args, user, provider):
 def options(**given):
     """What ``run`` takes from a front end that has no command line."""
     return SimpleNamespace(**{**dict.fromkeys(
-        (*COMMANDS, "request", "file", "folder", "data", "space")), **given})
+        (*COMMANDS, "request", "file", "folder", "data", "space", "env")), **given})
 
 
 def run(args, user, provider):
     """Do what ``args`` asks for and return the exit code. The user hears of any problem."""
     try:
-        return handle(args, user, provider)
+        with spaces.using(args.env):
+            return handle(args, user, provider)
     except (KeyboardInterrupt, EOFError):
         user.say("\nStopped.")
         return 1

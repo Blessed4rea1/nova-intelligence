@@ -2,6 +2,8 @@
 // Text from NOVA is only ever added as text (textContent), never as part of the page's code.
 const $ = (id) => document.getElementById(id);
 const KEY = "nova-token";  // this tab only, and gone when it closes
+const COPY = document.querySelector(".copy").textContent;  // of NOVA: each has its own page
+const NAME = COPY === "development" ? "NOVA" : "NOVA (" + COPY + ")";
 const EVERY = { health: 60000, activity: 10000 };  // pages that look again by themselves
 const STEP = 50;  // as many as NOVA sends at once
 const STATES = { ok: "Fine", look: "Look at this", problem: "Problem", nothing: "Nothing yet" };
@@ -218,7 +220,7 @@ function tell(question) {  // Windows may show this to anyone, so it says nothin
   if (told) told.close();
   told = null;
   if (!question || document.hasFocus() || mayTell() !== "granted") return;
-  told = new Notification("NOVA needs your answer", {
+  told = new Notification(NAME + " needs your answer", {
     body: "Open the dashboard to see what it asks.", tag: "nova" });
   told.onclick = () => {
     window.focus();
@@ -280,7 +282,7 @@ function drawState(found) {
   if ($("stop").hidden) $("stop").disabled = false;
   $("working").textContent = work.busy && !question ? "NOVA is working…" : "";
   $("needs").hidden = !question || page === "ask";
-  document.title = question ? "Your answer is needed - NOVA" : "NOVA";
+  document.title = question ? "Your answer is needed - " + NAME : NAME;
   if ((question && question.id) === shown) return;  // or it would wipe what is being typed
   shown = question && question.id;
   tell(question);

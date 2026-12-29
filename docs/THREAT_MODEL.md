@@ -48,6 +48,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
+| Trying something out changes or shows your real data | Development, testing and production each have their own data, password, records and spaces. A command that names a folder of another copy is refused before anything is opened, and links are followed first. A backup of testing or production goes back only to its own copy | `test_copies` |
 | Personal and commercial work mix | Once you list the two spaces, `--space` uses one alone, and commands without it use neither. Backups stay in their space | `test_spaces` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
@@ -61,7 +62,8 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 |---|---|
 | Another device connects to it | It listens only on `127.0.0.1`, which can't be reached from outside this computer |
 | A website you have open sends it requests | They are refused unless they come from the dashboard's own page. Everything but the empty page needs the sign-in cookie and a second secret that only that page holds |
-| A website takes over a name that points to this computer (DNS rebinding) | Only the exact address `127.0.0.1:8642` is answered |
+| A website takes over a name that points to this computer (DNS rebinding) | Only the exact address is answered: `127.0.0.1` and the port of that copy, such as `8642` |
+| You mistake one copy of NOVA for another, or its sign-in opens another | Each has its own password, port and cookie, and its page says which copy it is |
 | Someone guesses the password | At least 12 characters. After five wrong ones there is a wait, which doubles up to 5 minutes. Wrong guesses are recorded |
 | The password file is read | It holds only a salted scrypt hash, which is slow to guess from |
 | You walk away signed in | It signs you out after 30 minutes without use, and after 12 hours in any case. Signing in again ends the earlier sign-in |

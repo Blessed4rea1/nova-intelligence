@@ -22,7 +22,7 @@ from .cie.audit_log import AuditLog
 from .cie.integrity import IntegrityError, anchor_path_for, preflight
 from .cie.store import ExistingStore, ReadOnlyStore
 from .orchestration.changes import CHANGE_ID
-from .spaces import NAMES
+from .spaces import COPIES, DEVELOPMENT, NAMES, copy as this_copy
 
 LOGS = (records.TASKS, *(file for _, file in records.CIE_LOGS))
 SETTINGS = ("nova_programs.json", records.REVIEWED)
@@ -148,8 +148,8 @@ def back_up(data, to, space=None):
                 full = os.path.join(folder, name)
                 files[os.path.relpath(full, staged).replace(os.sep, "/")] = _digest(_read(full))
         del files[".gitignore"]
-        _write(staged, LIST, json.dumps({"made": int(time.time()), "space": space, "files": files},
-                                        indent=1, sort_keys=True).encode("ascii"))
+        _write(staged, LIST, json.dumps({"made": int(time.time()), "space": space, "copy": this_copy(),
+                                         "files": files}, indent=1, sort_keys=True).encode("ascii"))
         drill(staged, held, space)
     return path, held
 
@@ -177,14 +177,15 @@ def drill(backup, held, space):
 
 
 def _listed(backup):
-    """Return ``(when it was made, its space, {name: fingerprint})``."""
+    """Return ``(when it was made, its space, its copy, {name: fingerprint})``."""
     try:
         found = json.loads(_read(os.path.join(backup, LIST)).decode("ascii"))
         made, space, files = found["made"], found.get("space"), found["files"]
-        if type(made) is int and space in (None, *NAMES) and files and all(
+        copy = found.get("copy", DEVELOPMENT)  # older ones don't say
+        if type(made) is int and space in (None, *NAMES) and copy in COPIES and files and all(
                 NAME.fullmatch(name) and isinstance(digest, str)
                 for name, digest in files.items()):
-            return made, space, files
+            return made, space, copy, files
     except OSError:
         raise BackupProblem("{} is not a finished NOVA backup".format(backup))
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -197,10 +198,15 @@ def restore(backup, data, space=None):
     if os.path.lexists(data):
         raise BackupProblem("{} already exists. Give --data the name of a new folder, so that "
                             "nothing is overwritten".format(os.path.abspath(data)))
-    made, belongs, files = _listed(backup)
+    made, belongs, copy, files = _listed(backup)
     if belongs != space:
         raise BackupProblem("this backup belongs to {}, so it can only be restored there".format(
             "the {} space".format(belongs) if belongs else "no space"))
+    # Development's may start another copy. Production's private data must not leave it, and
+    # nothing made up for testing may get into it.
+    if copy not in (DEVELOPMENT, this_copy()):
+        raise BackupProblem("this backup belongs to the {} copy of NOVA, so it can only be "
+                            "restored with --env {}".format(copy, copy))
     with _new_folder(data) as staged:
         for name, digest in sorted(files.items()):
             try:

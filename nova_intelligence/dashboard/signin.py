@@ -31,7 +31,7 @@ class SignInProblem(RuntimeError):
 
 
 def path():
-    return os.path.join(os.path.dirname(spaces.FILE), "dashboard.json")
+    return os.path.join(spaces.home(), "dashboard.json")
 
 
 def _hash(password, salt):

@@ -800,7 +800,7 @@ class TestStart(WorkBase):
     def test_the_command_passes_on_its_folders(self):
         with mock.patch.object(server, "Dashboard", side_effect=RuntimeError("stop")) as made:
             self.run_nova("--dashboard", "--folder", self.home, provider=Local())
-        self.assertEqual(made.call_args.kwargs, {"folders": [self.home]})
+        self.assertEqual(made.call_args.kwargs, {"folders": [self.home], "port": 8642})
 
 
 if __name__ == "__main__":

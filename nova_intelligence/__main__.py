@@ -80,11 +80,12 @@ def show_dashboard(args, provider):
         signin.set_password(password)
         print("Saved. If you forget it, delete {} and choose a new one.".format(signin.path()))
     try:
-        found = server.Dashboard(provider, args.data, args.space, folders=args.folder)
+        found = server.Dashboard(provider, args.data, args.space, folders=args.folder,
+                                 port=server.PORTS[spaces.copy()])
     except OSError as exc:
         raise Problem("the dashboard can't use {}:{}. Another NOVA may be showing it. If not, "
                       "another program has taken its address, so don't type your password "
-                      "there".format(server.HOST, server.PORT)) from exc
+                      "there".format(server.HOST, server.PORTS[spaces.copy()])) from exc
     with found:
         return server.run(found)
 
@@ -174,6 +175,10 @@ def main(argv=None, ask=input, provider=None):
                              "backups are kept (default: the current folder)")
     parser.add_argument("--space", choices=spaces.NAMES,
                         help="use only this space's own data and folders, instead of --data")
+    parser.add_argument("--env", choices=spaces.COPIES,
+                        help="which copy of NOVA to use. Testing and production each have their "
+                             "own data, password and address (default: development, which uses "
+                             "--data)")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # an old console can't show every character
