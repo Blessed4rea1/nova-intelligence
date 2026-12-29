@@ -25,6 +25,7 @@ from .tools import ToolRefused
 SECONDS = 60.0         # for everything, from start to answer
 PROBE_SECONDS = 5.0    # older programs may not answer the newer opening at all
 CLOSE_SECONDS = 2.0
+END_SECONDS = 5.0      # Windows needs a moment to end programs, not this long
 MAX_OUTPUT_BYTES = 2_000_000
 MAX_TOOLS = 100
 MAX_TOOLS_BYTES = 90_000
@@ -33,6 +34,7 @@ WRONG_VERSION = -32022
 CLIENT = {"name": "nova-intelligence", "version": "1"}
 TOOL_NAME = re.compile(r"[A-Za-z0-9_./-]{1,128}")
 SUSPENDED, NO_WINDOW, END_WITH_NOVA = 0x4, 0x08000000, 0x2000
+CAN_WAIT = 0x100000
 # What a program needs to run at all. NOVA's own environment may hold keys.
 ENVIRONMENT = ("APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATH",
                "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERNAME",
@@ -126,11 +128,28 @@ class Session:
         self._end()
 
     def _end(self):
-        """End the program and everything it started."""
+        """End the program and everything it started, and wait until all of it is gone.
+
+        Windows only begins to end them. Until it is done, they still hold their folder.
+        """
         with self._lock:
             if self._job:
+                api, until = _api(), time.monotonic() + END_SECONDS
+                members = self._members()
                 with contextlib.suppress(OSError):
-                    _api()["TerminateJobObject"](self._job, 1)
+                    api["TerminateJobObject"](self._job, 1)
+                for member in members:
+                    left = max(0, int((until - time.monotonic()) * 1000))
+                    api["WaitForSingleObject"](member, left)
+                    api["CloseHandle"](member)
+
+    def _members(self):
+        """A handle for each program in the job, only good for waiting."""
+        found = (ctypes.c_size_t * 1025)()  # two 32-bit counts, then the ids
+        _api()["QueryInformationJobObject"](self._job, 3, found, ctypes.sizeof(found), None)
+        listed = found[0] >> 32
+        handles = [_api()["OpenProcess"](CAN_WAIT, False, id) for id in found[1:1 + listed]]
+        return [handle for handle in handles if handle]
 
     def _close(self):
         if getattr(self, "_timer", None):

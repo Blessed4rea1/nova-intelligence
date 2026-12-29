@@ -343,6 +343,9 @@ python -m nova_intelligence.releases add Downloads\nova-0.1.0.zip
 - **It uses your GitHub Actions minutes**, like the tests on each pull request. Each file stays on GitHub, where only people who can see the project can download it.
 - GitHub never reaches your computer. Nothing is installed until you add it and choose `use`.
 
+### Show NOVA on a server in Azure
+[deploy/azure](deploy/azure/README.md) has a script and instructions for a temporary demo with made-up data: what it costs, how to make it, update it, go back and delete it. Nothing is made until you run it with your own Azure account. It isn't a place for real or commercial work.
+
 ### Keep personal and commercial work apart
 ```bash
 python -m nova_intelligence "Summarise this contract" --read C:\Work\contract.md --space commercial
