@@ -294,6 +294,9 @@ def _api():
     add(kernel, "SetInformationJobObject", flag, [handle, ctypes.c_int, pointer, dword])
     add(kernel, "AssignProcessToJobObject", flag, [handle, handle])
     add(kernel, "TerminateJobObject", flag, [handle, wintypes.UINT])
+    add(kernel, "QueryInformationJobObject", flag,
+        [handle, ctypes.c_int, pointer, dword, pointer], None)
+    add(kernel, "OpenProcess", handle, [dword, flag, dword], None)
     add(kernel, "InitializeProcThreadAttributeList", flag, [pointer, dword, dword, pointer], None)
     add(kernel, "UpdateProcThreadAttribute", flag,
         [pointer, dword, size, pointer, size, pointer, pointer])

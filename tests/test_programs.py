@@ -1,9 +1,12 @@
 """NOVA uses a program's tools only as a person listed, reviewed and approved them."""
+import ctypes
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -13,7 +16,7 @@ from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
 from nova_intelligence.orchestration import (AcceptProgram, CallProgram, ContextAuthority,
                                              InspectProgram, Programs, ReviewedTools, Task,
-                                             TaskLog, ToolRefused, ToolRegistry, mcp)
+                                             TaskLog, ToolRefused, ToolRegistry, mcp, sandbox)
 from nova_intelligence.orchestration.llm_agent import UnusableAnswer
 from nova_intelligence.orchestration.mcp import Session, check_tools
 from nova_intelligence.orchestration.programs import for_model, in_request, only_asked, problem
@@ -135,6 +138,26 @@ class TestSession(ProgramBase):
             child = int(self.said("CHILD ")[0])
             self.assertTrue(running(pid) and running(child))
         self.assertFalse(running(pid) or running(child))
+
+    def test_its_folder_is_free_at_once(self):
+        """Windows goes on ending programs for a moment after it is told to."""
+        for _ in range(12):
+            folder = tempfile.mkdtemp()
+            with Session([PYTHON, PROGRAM, "child", os.path.join(folder, "said.txt")],
+                         folder) as session:
+                session.tools()
+            shutil.rmtree(folder)
+
+    def test_it_waits_for_every_member(self):
+        with self.session("child") as session:
+            session.tools()
+            counts = (ctypes.c_uint32 * 12)()  # four times, then page faults, all, active, ended
+            sandbox._api()["QueryInformationJobObject"](session._job, 1, counts, 48, None)
+            members = session._members()
+            for member in members:
+                sandbox._api()["CloseHandle"](member)
+        self.assertGreaterEqual(counts[10], 2)
+        self.assertEqual(len(members), counts[10])
 
     def test_nothing_is_left_if_nova_is_killed(self):
         code = ("import sys, time\nfrom nova_intelligence.orchestration.mcp import Session\n"
