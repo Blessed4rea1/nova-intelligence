@@ -110,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _answer(self, method):
+        self.path = self.requestline.split()[1]  # as sent: newer Pythons shorten "//" to "/"
         self.unread = MAX_BODY if method == "POST" else 0
         try:
             self._check_sender(method)

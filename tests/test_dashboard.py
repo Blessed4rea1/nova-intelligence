@@ -278,7 +278,8 @@ class TestServer(ServerBase):
 
     def test_only_the_listed_addresses(self):
         mine = self.enter()
-        for address in ("/api", "/api/health/", "/api/health?x=1", "/?x", "//", "/app.py",
+        for address in ("/api", "/api/health/", "/api/health?x=1", "/?x", "//",
+                        "//api/health", "/app.py",
                         "/../server.py", "/..%2fserver.py", "/page/index.html", "/index.html",
                         "http://evil.example/", "/api/sign-in"):
             with self.subTest(address):
@@ -289,6 +290,18 @@ class TestServer(ServerBase):
             with self.subTest(method):
                 self.assertEqual(self.send(method, "/", **mine)[0], 501)
         self.assertEqual(self.send("POST", "/", **mine)[0], 404)
+
+    def test_the_address_is_used_exactly_as_it_was_sent(self):
+        """Python 3.10.6 and later shorten "//" to "/", and this must hold there too."""
+        parse = server.Handler.parse_request
+
+        def shortened(handler):
+            found = parse(handler)
+            handler.path = "/" + handler.path.lstrip("/")
+            return found
+        with mock.patch.object(server.Handler, "parse_request", shortened):
+            self.assertEqual(self.send("GET", "//")[0], 404)
+            self.assertEqual(self.send("GET", "/")[0], 200)
 
     def test_every_answer_tells_the_browser_to_be_strict(self):
         mine = self.enter()
