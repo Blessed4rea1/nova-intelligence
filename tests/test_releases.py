@@ -72,7 +72,7 @@ class ReleaseBase(AskBase):
     def to_spoil(self, version):
         """The folder of a release, which is put back after the test."""
         path = Path(self.home, "releases", version)
-        good = Path(self.data, "good")
+        good = Path(self.data, "good-" + version)
         shutil.copytree(path, good)
         self.addCleanup(shutil.copytree, good, path)
         self.addCleanup(shutil.rmtree, path)

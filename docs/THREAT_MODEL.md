@@ -112,6 +112,21 @@ All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_acti
 
 **What this doesn't stop:** a connection service that you can't trust, or whose account someone takes over, since it can see or change what it passes on. A sign-in page that only looks like NOVA's and passes your password and code on at once: check the address. Anyone who can reach the address can keep the sign-in waiting with wrong tries; starting the dashboard again ends the wait. Whoever is signed in can approve actions on this computer, as you can.
 
+## The demo server in Azure
+
+[`deploy/azure`](../deploy/azure/README.md) makes one server for a short demo with made-up data. It is not where your own NOVA runs. The scripts have been tried only with a stand-in for Azure, by `test_azure`.
+
+| Threat | What stops it |
+|---|---|
+| Someone connects to the server from the internet | It has no rule that lets anyone in, and the script stops if it finds one. You reach its desktop through Azure's own Bastion, after signing in to Azure |
+| The release is changed on the way | The server compares its SHA-256 with the one your Cloud Shell worked out, and keeps nothing that differs |
+| Someone else downloads the release | It lies in private storage only while it is sent. The address the server uses works for one file, for an hour |
+| A false Python is installed | It must be signed by the Python Software Foundation |
+| It goes on costing money unnoticed | You see the price and type `yes` first. `delete` removes the whole group and checks that it is gone. `status` shows what is left |
+| The script deletes something else | It touches only the group `nova-demo`, and only with the mark that it puts on it |
+
+**What this doesn't stop:** Azure, and anyone who can sign in to your Azure account, can read the whole server. That is why it is for made-up data only. Nothing limits what you spend after a student credit is replaced by a paid plan: a budget only sends alerts.
+
 ## The tests on GitHub
 
 `.github/workflows/tests.yml` runs the tests on GitHub's computers for every pull request. A pull request can hold code nobody has read yet, so what matters is what that code could reach.
