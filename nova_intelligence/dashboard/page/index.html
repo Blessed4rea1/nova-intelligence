@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOVA</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<noscript>NOVA's dashboard needs JavaScript.</noscript>
+
+<main id="sign-in" hidden>
+  <h1>NOVA</h1>
+  <form method="post" autocomplete="on">
+    <label for="password">Dashboard password</label>
+    <input id="password" type="password" autocomplete="current-password" maxlength="200" required>
+    <button id="enter">Sign in</button>
+    <p id="sign-in-note" class="note" role="alert"></p>
+  </form>
+</main>
+
+<div id="inside" hidden>
+  <header>
+    <strong>NOVA</strong>
+    <span id="space"></span>
+    <button id="leave" class="quiet">Sign out</button>
+  </header>
+  <main>
+    <div class="title">
+      <h1>Health</h1>
+      <button id="again" class="quiet">Check again</button>
+    </div>
+    <p id="summary" role="status"></p>
+    <ul id="parts"></ul>
+  </main>
+</div>
+</body>
+</html>

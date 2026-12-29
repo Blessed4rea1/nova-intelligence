@@ -11,6 +11,7 @@ python -m nova_intelligence --do "a job of several steps"
 python -m nova_intelligence --status | --verify
 python -m nova_intelligence --backup FOLDER | --restore BACKUP --data NEW_FOLDER
 python -m nova_intelligence --alia PATH_TO_ALIA "your question"
+python -m nova_intelligence --dashboard
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -50,6 +51,9 @@ folders. You set them up in a file, and then no command without --space can use 
 
 With --alia, NOVA starts the sandbox copy of ALIA, asks for its password, and passes on
 your questions until you press Enter alone. Then it logs out and stops ALIA.
+
+With --dashboard, NOVA shows a page in your browser, on this computer only. You choose its
+password the first time. So far it shows whether NOVA is well.
 """
 
 import argparse
@@ -64,32 +68,29 @@ import unicodedata
 import uuid
 from collections import Counter
 
-from nova_intelligence import backup, command_log, records, spaces
+from nova_intelligence import backup, command_log, health, records, spaces
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
 from nova_intelligence.cie.engine import CIE
+from nova_intelligence.dashboard import server, signin
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
                                              CheckProject, ContextAuthority, FetchPage,
                                              FixWeakness, ForgetMemory,
-                                             InspectProgram, LLMAgent, Memories, Programs, ReadFile,
+                                             InspectProgram, Memories, Programs, ReadFile,
                                              ReadMemories, ReviewedTools, RunCommand,
                                              RunTests, SaveMemory, Task, TaskLog, ToolRefused,
                                              ToolRegistry, UndoChange, ask_at_terminal)
 from nova_intelligence.orchestration import jobs
 from nova_intelligence.orchestration.defence import ALL_RULES
 from nova_intelligence.orchestration.specialists import (MAX_INPUT_BYTES, MAX_PLAN_STEPS,
-                                                         SPECIALISTS, EditorAgent,
-                                                         TesterAgent)
+                                                         EditorAgent, TesterAgent)
 from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocument,
                                                        FindWeaknesses, FixOneWeakness, Forget,
                                                        ListMemories, Operate, ReadDocument,
                                                        ReadPage, Recall, Remember, TestCode,
                                                        UndoEdit, UseProgram)
-from nova_intelligence.providers import (OllamaProvider, ProviderConnectionError,
-                                         ProviderError, ProviderHTTPError,
-                                         ProviderNotLocalError, ProviderRouter,
-                                         ProviderTimeoutError)
+from nova_intelligence.providers import OllamaProvider, ProviderError, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
 
@@ -139,13 +140,6 @@ HINTS = {
 }
 
 
-CHECKS = {
-    ProviderConnectionError: "Ollama isn't answering. Is it running?",
-    ProviderTimeoutError: "Ollama took too long to answer.",
-    ProviderNotLocalError: "it doesn't run on this computer, so NOVA won't send it anything.",
-    ProviderHTTPError: "Ollama refused the question.",
-}
-MODEL_AGENTS = frozenset({LLMAgent.NAME, *(agent.NAME for agent in SPECIALISTS)})
 STATUS_RUNS = 50
 
 
@@ -578,8 +572,8 @@ def require_local_model(provider):
     try:
         provider.check()
     except ProviderError as exc:
-        raise Problem("ALIA's model can't be used: {}".format(CHECKS.get(
-            type(exc), "Ollama gave an answer NOVA can't read."))) from exc
+        raise Problem("ALIA's model can't be used: {}".format(health.CHECKS.get(
+            type(exc), health.UNREADABLE))) from exc
 
 
 def log_in(session):
@@ -780,25 +774,14 @@ def status(args, provider):
     """Whether the local model is ready, and how its last answers went."""
     if args.request is not None:
         raise Problem("--status takes no request")
-    try:
-        details = provider.check()
-    except ProviderError as exc:
-        ready = False
-        print("The model {} can't be used: {}".format(printable(provider.model), CHECKS.get(
-            type(exc), "Ollama gave an answer NOVA can't read.")))
-        if isinstance(exc, ProviderHTTPError) and exc.status == 404:
-            print("Ollama doesn't have it. The ones it has: ollama list")
-    else:
-        ready = True
-        print("The model {} is ready and runs on this computer ({}, {}).".format(
-            printable(provider.model), *(printable(str(details.get(k) or "size unknown"))
-                                         for k in ("parameter_size", "quantization_level"))))
+    ready, text = health.model(provider)
+    print(text)
     path = os.path.join(args.data, "nova_tasks.db")
     if not os.path.exists(path):
         print("No tasks are recorded in this folder yet.")
         return 0 if ready else 1
     with TaskLog(path) as log:
-        runs = log.recent(MODEL_AGENTS, STATUS_RUNS)
+        runs = log.recent(health.MODEL_AGENTS, STATUS_RUNS)
     print("The task log is intact.")
     if runs:
         answered = [seconds for _, error, seconds in runs if error is None]
@@ -858,10 +841,31 @@ def restore_backup(args):
     return 0
 
 
+def show_dashboard(args, provider):
+    if args.request is not None:
+        raise Problem("--dashboard takes no request")
+    if not signin.is_set():
+        print("Choose a password for the dashboard, with at least {} characters. Don't use one "
+              "you use elsewhere.".format(signin.MIN_LENGTH))
+        password = getpass.getpass("New dashboard password (hidden): ")
+        if getpass.getpass("The same again (hidden): ") != password:
+            raise Problem("the two were not the same, so no password was set")
+        signin.set_password(password)
+        print("Saved. If you forget it, delete {} and choose a new one.".format(signin.path()))
+    try:
+        found = server.Dashboard(provider, args.data, args.space)
+    except OSError as exc:
+        raise Problem("the dashboard can't use {}:{}. Another NOVA may be showing it. If not, "
+                      "another program has taken its address, so don't type your password "
+                      "there".format(server.HOST, server.PORT)) from exc
+    with found:
+        return server.run(found)
+
+
 # What the record of a refused command calls it. Any other is "ask".
 COMMANDS = ("status", "verify", "backup", "restore", "alia", "read", "edit", "undo", "defend",
             "test", "operate", "web", "remember", "memories", "forget", "recall", "connect",
-            "use", "do")
+            "use", "do", "dashboard")
 
 
 def handle(args, ask, provider):
@@ -889,6 +893,8 @@ def handle(args, ask, provider):
         return command_log.recorded("verify", args.space, lambda: verify_records(args))
     if args.backup is not None:
         return command_log.recorded("backup", args.space, lambda: make_backup(args))
+    if args.dashboard:
+        return show_dashboard(args, provider)
     if args.alia is not None:
         return ask_alia(args, ask, provider)
     if args.read is not None:
@@ -994,6 +1000,8 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--alia", metavar="FOLDER",
                        help="ask the sandbox copy of ALIA, given your ALIA project folder. You "
                             "type its password at a hidden prompt")
+    files.add_argument("--dashboard", action="store_true",
+                       help="show NOVA in your browser, on this computer only, after you sign in")
     parser.add_argument("--folder", action="append",
                         help="where --read, --do, --edit, --undo and --test may look, or the "
                              "Git project for --operate (default: the current folder). Repeat "

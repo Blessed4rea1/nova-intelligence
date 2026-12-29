@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light dark;
+  --page: #f5f6f4; --card: #ffffff; --ink: #1c2321; --soft: #56615e; --line: #d6dbd8;
+  --main: #1f5f5b; --on-main: #ffffff;
+  --ok: #216e39; --look: #8a5a00; --problem: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #141917; --card: #1d2422; --ink: #e6ebe8; --soft: #a3aeaa; --line: #36403d;
+    --main: #7cc4bd; --on-main: #10201e;
+    --ok: #7fcf95; --look: #e8b660; --problem: #ff9c92;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.5 "Segoe UI", system-ui, sans-serif; }
+h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem; }
+
+#sign-in { max-width: 22rem; padding-top: 14vh; }
+form { display: grid; gap: .6rem; margin-top: 1.25rem; }
+input, button { font: inherit; min-height: 2.75rem; border-radius: 6px; }
+input { width: 100%; padding: 0 .75rem; border: 1px solid var(--soft); background: var(--card); color: inherit; }
+button { padding: 0 1rem; border: 1px solid var(--main); background: var(--main); color: var(--on-main); cursor: pointer; }
+button.quiet { background: none; color: var(--main); }
+button:disabled { opacity: .6; cursor: default; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+.note { margin: 0; min-height: 1.5rem; color: var(--problem); }
+
+header { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); }
+#space { color: var(--soft); }
+#leave { margin-left: auto; }
+.title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#summary { color: var(--soft); }
+#parts { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+#parts li { display: grid; grid-template-columns: 8rem 1fr; gap: .25rem 1rem; padding: .9rem 1rem; }
+#parts li + li { border-top: 1px solid var(--line); }
+#parts h2 { margin: 0; font-size: 1rem; }
+#parts p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.state { font-weight: 600; }
+.ok { color: var(--ok); } .look { color: var(--look); } .problem { color: var(--problem); } .nothing { color: var(--soft); }
+@media (max-width: 34rem) { #parts li { grid-template-columns: 1fr; } }

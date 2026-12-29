@@ -1,0 +1,225 @@
+"""The dashboard's web server. It answers only this computer, only its own page, and only a
+fixed list of addresses. Everything but the empty page needs the sign-in.
+
+A website you have open, or a program on this computer, can send it anything. So each request
+is refused unless every check passes, and refusals say little.
+"""
+import json
+import os
+import re
+import socket
+import sys
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from nova_intelligence import command_log, health
+from nova_intelligence.dashboard.signin import SignIn
+
+HOST, PORT = "127.0.0.1", 8642
+COOKIE = "nova_dashboard"
+MAX_BODY, SECONDS = 4096, 10.0
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page")
+FILES = {"/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"),
+         "/app.js": ("app.js", "text/javascript"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+HEADERS = {
+    # The page may use NOVA's own files and nothing else, and can't turn text into code.
+    "Content-Security-Policy":
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+        "require-trusted-types-for 'script'; trusted-types 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+
+
+class Refused(Exception):
+    def __init__(self, status, message, **headers):
+        super().__init__(message)
+        self.status, self.headers = status, headers
+
+
+class Dashboard(ThreadingHTTPServer):
+    """Give it a free port with ``port=0``. The caller runs and closes it."""
+
+    daemon_threads = True
+    allow_reuse_address = False  # on Windows it would let another program share the port
+
+    def __init__(self, provider, data, space=None, port=PORT, signin=None):
+        self.provider, self.data, self.space = provider, data, space
+        self.signin = signin or SignIn(self._record)
+        self.files = {}
+        for address, (name, kind) in FILES.items():
+            with open(os.path.join(PAGE, name), "rb") as file:
+                self.files[address] = file.read(), kind + "; charset=utf-8"
+        super().__init__((HOST, port), Handler)
+        self.name = "{}:{}".format(HOST, self.server_port)
+        self.origin = "http://" + self.name
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        """A browser that hangs up is normal. Anything else is named, without its text."""
+        kind = sys.exc_info()[0]
+        if not issubclass(kind, (ConnectionError, TimeoutError, socket.timeout)):
+            print("The dashboard could not answer a request ({}).".format(kind.__name__),
+                  file=sys.stderr)
+
+    def _record(self, error):
+        if error:
+            command_log.refused("sign-in", self.space, error)
+        else:
+            command_log.recorded("sign-in", self.space, lambda: 0)
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = SECONDS
+
+    def log_message(self, *args):
+        """Say nothing: a request can hold anything."""
+
+    def version_string(self):
+        return "NOVA"
+
+    def do_GET(self):
+        self._answer("GET")
+
+    def do_POST(self):
+        self._answer("POST")
+
+    def send_error(self, code, message=None, explain=None):
+        """For requests Python itself refuses. Its own answer would lack our headers."""
+        self._send(int(code), {"error": HTTPStatus(code).phrase})
+
+    def _send(self, status, body, kind="application/json; charset=utf-8", **headers):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode("ascii")
+        self.close_connection = True
+        self.send_response(status)
+        for name, value in {**HEADERS, "Content-Type": kind, "Content-Length": str(len(body)),
+                            **headers}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _answer(self, method):
+        self.unread = MAX_BODY if method == "POST" else 0
+        try:
+            self._check_sender(method)
+            if method == "GET" and self.path in self.server.files:
+                return self._send(200, *self.server.files[self.path])
+            action = ACTIONS.get((method, self.path))
+            if action is None:
+                raise Refused(404, "There is nothing here.")
+            body = self._body() if method == "POST" else None
+            self.unread = 0
+            if action is not Handler.sign_in:
+                self._check_signed_in()
+            return action(self, body)
+        except Refused as exc:
+            self._discard()
+            self._send(exc.status, {"error": str(exc)},
+                       **{k.replace("_", "-"): v for k, v in exc.headers.items()})
+        except (ConnectionError, socket.timeout):
+            raise
+        except Exception as exc:
+            print("The dashboard failed ({}).".format(type(exc).__name__), file=sys.stderr)
+            self._send(500, {"error": "Something went wrong inside NOVA."})
+
+    def _discard(self):
+        """Take in a refused body, or Windows drops the connection and our answer with it."""
+        self.connection.settimeout(0.5)
+        try:
+            while self.unread > 0:
+                got = len(self.rfile.read1(self.unread))
+                self.unread = self.unread - got if got else 0
+        except OSError:
+            pass
+        self.connection.settimeout(SECONDS)
+
+    def _one(self, name):
+        """A header's value, or None. A second one could hide something, so it is refused."""
+        found = self.headers.get_all(name, [])
+        if len(found) > 1:
+            raise Refused(400, "That request can't be used.")
+        return found[0] if found else None
+
+    def _check_sender(self, method):
+        if self._one("Host") != self.server.name:  # a name that was pointed at this computer
+            raise Refused(403, "Open {}/ instead.".format(self.server.origin))
+        if self.path in self.server.files:
+            return  # the empty page. It holds nothing private, and links may lead to it
+        origin, site = self._one("Origin"), self._one("Sec-Fetch-Site")
+        if (origin != self.server.origin and (origin is not None or method != "GET")
+                or site not in (None, "same-origin")):
+            raise Refused(403, "Only the dashboard's own page can do that.")
+
+    def _body(self):
+        size = self._one("Content-Length")
+        if (self._one("Transfer-Encoding") is not None or size is None
+                or not re.fullmatch(r"[0-9]{1,6}", size)):
+            raise Refused(411, "That request can't be used.")
+        if int(size) > MAX_BODY:
+            raise Refused(413, "That is too long.")
+        if self._one("Content-Type") != "application/json":
+            raise Refused(415, "That request can't be used.")
+        try:
+            body = json.loads(self.rfile.read(int(size)).decode("utf-8"))
+        except (ValueError, RecursionError):
+            body = None
+        if not isinstance(body, dict):
+            raise Refused(400, "That request can't be used.")
+        return body
+
+    def _check_signed_in(self):
+        cookies = re.findall(r"(?:^|;\s*){}=([^;]*)".format(COOKIE), self._one("Cookie") or "")
+        if len(cookies) != 1 or not self.server.signin.allows(
+                cookies[0], self._one("X-Nova-Token"), used=self._one("X-Nova-Auto") is None):
+            raise Refused(401, "Sign in first.")
+
+    def sign_in(self, body):
+        password = body.get("password")
+        if set(body) != {"password"} or not isinstance(password, str):
+            raise Refused(400, "That request can't be used.")
+        found = self.server.signin.sign_in(password)
+        if found is None:
+            raise Refused(403, "That is not the password.")
+        if not isinstance(found, tuple):
+            wait = int(found) + 1
+            raise Refused(429, "Too many wrong passwords. Try again in {} seconds.".format(wait),
+                          Retry_After=str(wait))
+        self._send(200, {"token": found[1]}, **{
+            "Set-Cookie": "{}={}; Path=/; HttpOnly; SameSite=Strict".format(COOKIE, found[0])})
+
+    def sign_out(self, body):
+        self.server.signin.sign_out()
+        self._send(200, {}, **{"Set-Cookie": "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+                               .format(COOKIE)})
+
+    def health(self, body):
+        found = health.look(self.server.provider, self.server.data)
+        self._send(200, {**found, "space": self.server.space})
+
+
+ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"): Handler.sign_out,
+           ("GET", "/api/health"): Handler.health}
+
+
+def run(server):
+    """Serve until Ctrl+C."""
+    command_log.recorded("dashboard", server.space, lambda: 0)
+    print("The dashboard is at {}/\nKeep this window open. Press Ctrl+C here to stop it.".format(
+        server.origin), flush=True)
+    webbrowser.open(server.origin + "/")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nThe dashboard has stopped.")
+    return 0

@@ -359,6 +359,7 @@ class TestCode(unittest.TestCase):
 
     WAYS = {"subprocess": "programs", "multiprocessing": "programs", "socket": "network",
             "http.client": "network", "urllib.request": "network", "ssl": "network",
+            "http.server": "network", "socketserver": "network", "webbrowser": "programs",
             "ctypes": "windows", "winreg": "windows", "_winapi": "windows",
             "pickle": "code", "marshal": "code", "shelve": "code", "runpy": "code",
             "importlib": "code", "code": "code"}
@@ -366,7 +367,7 @@ class TestCode(unittest.TestCase):
     HARMLESS = set(
         "__future__ abc argparse ast builtins codecs collections contextlib copy csv dataclasses "
         "datetime decimal difflib enum errno fcntl getpass glob hashlib hmac html.parser "
-        "http.cookiejar ipaddress json math msvcrt nova_intelligence os pathlib queue random re "
+        "http.HTTPStatus http.cookiejar ipaddress json math msvcrt nova_intelligence os pathlib queue random re "
         "secrets shutil sqlite3 stat statistics symtable sys tempfile threading time types typing "
         "unicodedata unittest urllib.error urllib.parse uuid".split())
     BUILT_IN = {"eval", "exec", "__import__"}
@@ -378,6 +379,7 @@ class TestCode(unittest.TestCase):
         "alia/launcher.py": {"code"},
         "alia/process.py": {"network", "programs", "windows"},
         "cie/durable.py": {"windows"},
+        "dashboard/server.py": {"network", "programs"},  # it opens your browser
         "key_check.py": {"programs"},
         "orchestration/changes.py": {"windows"},
         "orchestration/commands.py": {"programs", "windows"},
@@ -429,11 +431,11 @@ class TestCode(unittest.TestCase):
                      "import os\nos.spawnv(0, '', [])", "import os\nos.execv('', [])",
                      "import os\nrun = os.system", "from os import system as s", "run = eval",
                      "from os import *", "import builtins\nbuiltins.exec('')",
-                     "from builtins import exec as e", "import urllib", "import http"):
+                     "from builtins import exec as e", "import urllib", "import http",
+                     "from http.server import HTTPServer", "import webbrowser"):
             with self.subTest(code=code):
                 self.assertTrue(set(self.ways(ast.parse(code))))
-        for name in ("asyncio", "smtplib", "ftplib", "http.server", "webbrowser", "socketserver",
-                     "xmlrpc.client", "concurrent.futures", "cffi", "requests", "_socket", "nt",
+        for name in ("asyncio", "smtplib", "ftplib", "xmlrpc.client", "concurrent.futures", "cffi", "requests", "_socket", "nt",
                      "a_module_nobody_has_looked_at"):
             with self.subTest(name=name):
                 self.assertEqual(set(self.ways(ast.parse("import " + name))), {"unknown"})

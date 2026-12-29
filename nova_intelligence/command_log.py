@@ -1,5 +1,5 @@
-"""Records the commands that are not tasks: --backup, --restore and --verify, and every
-command that was refused because of the two spaces.
+"""Records the commands that are not tasks: --backup, --restore and --verify, each start of the
+dashboard and each sign-in to it, and every command refused because of the two spaces.
 
 They go in a task log of their own, next to spaces.json, and not in the folder they are
 about: a check must change nothing there, and a refused command may touch neither space.
@@ -39,12 +39,12 @@ def _missed(exc):
     print("This command could not be recorded: {}".format(visible(str(exc))), file=sys.stderr)
 
 
-def refused(name, space):
-    """Record a command that did not run, because of the rules for the spaces."""
+def refused(name, space, error="SPACE_REFUSED"):
+    """Record a command that did not run, by default because of the rules for the spaces."""
     task, context = _command(name, space)
     try:
         with _open() as log:
-            log.refused(task, context, True, "SPACE_REFUSED")
+            log.refused(task, context, True, error)
     except Exception as exc:
         _missed(exc)
 
