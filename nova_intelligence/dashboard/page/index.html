@@ -51,7 +51,13 @@
     <section id="talking" hidden>
       <div id="talk" role="log" aria-label="Conversation"></div>
       <p id="working" class="soft" role="status"></p>
+      <ol id="steps" aria-label="Steps of this job" hidden></ol>
+      <button id="stop" class="quiet" hidden>Stop</button>
       <div id="question" aria-live="assertive"></div>
+      <section id="line" hidden>
+        <h2>Waiting for their turn</h2>
+        <ul id="waiting"></ul>
+      </section>
       <form id="ask">
         <label for="kind">What should NOVA use?</label>
         <select id="kind">
@@ -59,13 +65,14 @@
           <option value="read">A file</option>
           <option value="web">A web page</option>
           <option value="recall">What NOVA remembers</option>
+          <option value="do">A job of several steps</option>
         </select>
         <div id="about-part" hidden>
           <label id="about-label" for="about"></label>
           <input id="about" autocomplete="off" spellcheck="false" maxlength="2000">
           <p id="about-note" class="soft"></p>
         </div>
-        <label for="request">Your question</label>
+        <label id="request-label" for="request">Your question</label>
         <textarea id="request" rows="4" maxlength="8000"></textarea>
         <div class="buttons">
           <button id="send">Ask</button>

@@ -59,6 +59,14 @@ th:first-child { text-align: left; }
 #question h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
 .exact { margin: 0; max-height: 50vh; overflow: auto; font: .9rem/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code { font: 700 1.25rem Consolas, monospace; letter-spacing: .15em; }
+#steps { margin: .5rem 0 1rem; padding-left: 1.5rem; }
+#steps li, #waiting li { overflow-wrap: anywhere; }
+#steps .now { font-weight: 600; }
+#line h2 { margin: 1.5rem 0 .5rem; font-size: 1.1rem; }
+#waiting { margin: 0 0 1rem; padding: 0; list-style: none; }
+#waiting li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; border-top: 1px solid var(--line); }
+#waiting span { min-width: 0; }
+#waiting button { flex: none; }
 .choices { display: grid; gap: .5rem; margin: .75rem 0; }
 .choices button { text-align: left; padding: .5rem 1rem; }
 #ask { margin-top: 1.5rem; }
