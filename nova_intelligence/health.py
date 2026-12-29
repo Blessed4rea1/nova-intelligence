@@ -1,4 +1,5 @@
 """Whether NOVA is well: its model, its records and the disk. Only looks, and starts nothing."""
+import os
 import shutil
 import threading
 import time
@@ -19,6 +20,14 @@ CHECKS = {
 UNREADABLE = "Ollama gave an answer NOVA can't read."
 MODEL_AGENTS = frozenset({LLMAgent.NAME, *(agent.NAME for agent in SPECIALISTS)})
 LAST = 50
+# What NOVA can't try out without starting it, so the last time it was used has to do.
+USED = (
+    ("Sandbox", "tool:run_tests", "It ran the last tests, on {}.",
+     "It couldn't finish the last tests, on {}.",
+     "It hasn't run any code here yet. It checks itself each time, before anything runs."),
+    ("ALIA", "alia", "It answered the last question NOVA passed on, on {}.",
+     "It didn't answer the last question NOVA passed on, on {}.",
+     "NOVA hasn't asked it anything here. It starts ALIA only for --alia."))
 LITTLE_ROOM = 2 * 10 ** 9
 OK, LOOK, PROBLEM, NOTHING = "ok", "look", "problem", "nothing"
 _one = threading.Lock()
@@ -47,7 +56,8 @@ def _model(provider, data):
 def _tasks(provider, data):
     text, did = records.tasks(data)
     if text is None:
-        return [("Task log", NOTHING, "No tasks are recorded in this folder yet.")]
+        return [("Task log", NOTHING, "No tasks are recorded in this folder yet."),
+                *((name, NOTHING, never) for name, _, _, _, never in USED)]
     found = [("Task log", OK, text + ".")]
     runs = [run["result"] for run in did if run["name"] in MODEL_AGENTS and not run["cloud"]
             and run["result"].split(":")[0] in ("done", "failed")][-LAST:]
@@ -57,6 +67,24 @@ def _tasks(provider, data):
                       "Of the model's last {} tasks, {} gave an answer.{}".format(
                           len(runs), good, "" if runs[-1] == "done" else
                           " The newest one {}.".format(runs[-1]))))
+    for name, what, worked, did_not, never in USED:
+        used = [run for run in did if run["name"] == what
+                and run["result"].split(":")[0] in ("done", "failed")]
+        if not used:
+            found.append((name, NOTHING, never))
+        elif used[-1]["result"] == "done":
+            found.append((name, OK, worked.format(records.when(used[-1]["at"]))))
+        else:
+            found.append((name, LOOK, did_not.format(records.when(used[-1]["at"]))))
+    return found
+
+
+def _cie(provider, data):
+    found = []
+    for name, file in records.CIE_LOGS:
+        ok, text = records.attempt(records.cie, os.path.join(data, file))
+        found.append((name, PROBLEM if not ok else NOTHING if text is None else OK,
+                      text or "None in this folder."))
     return found
 
 
@@ -72,7 +100,8 @@ def look(provider, data):
     """Return ``{"at": time, "parts": [{"name", "state", "text"}]}``. One look at a time."""
     parts = []
     with _one:
-        for name, check in (("Model", _model), ("Task log", _tasks), ("Disk", _disk)):
+        for name, check in (("Model", _model), ("Task log", _tasks), ("CIE", _cie),
+                            ("Disk", _disk)):
             ok, found = records.attempt(check, provider, data)
             if not ok:
                 found = [(name, PROBLEM, found)]

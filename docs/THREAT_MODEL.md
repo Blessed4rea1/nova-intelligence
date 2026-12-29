@@ -78,6 +78,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | The page gets round a check the terminal makes | Both use the same commands, in `actions.py`, which never print or read the keyboard themselves. An approval that whoever is asking doesn't handle is refused |
 | Something is approved without you | Each approval shows the whole request and a new 4-digit code to type. One wrong code refuses it, and so does no answer within 5 minutes. The code fits that one question, so an answer to an earlier one can't approve the next |
 | Someone else's sign-in sees or approves your work | Work belongs to the sign-in that started it. Signing out, or in again, refuses whatever is waiting and forgets the conversation. An action you had already allowed still finishes, and Activity shows it |
+| A notification shows your work to someone else, or approves something | It says only that NOVA needs your answer. Pressing it opens the Ask page and nothing more, and signing out takes it back. It needs your permission in the browser first |
 | An answer pretends to be an approval question | Answers are only ever plain text above the form. The approval box appears below them, only when NOVA's own code asks, and a code typed anywhere else does nothing |
 | The page opens files it shouldn't | It can open only files in the folders named with `--folder` when the dashboard was started. No request can add one, and each file still needs your approval |
 | Many requests at once wear the computer out | One piece of work runs at a time. At most five more wait, and any other is refused |
@@ -85,7 +86,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | Stopping leaves something half done | Stop ends a model's answer at once and throws it away. An action you allowed that has begun, such as changing a file, is left to finish. The page still says what it did, and nothing follows it |
 | Requests that are too large, slow or malformed | Small limits on size and time, and a fixed list of addresses |
 
-All of it is proved by `test_dashboard`, `test_work`, `test_history` and `test_actions`.
+All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_actions` and `test_page`, which runs the page in a real browser.
 
 **What this doesn't stop:** the sign-in keeps out websites and other Windows accounts. It can't keep out a program running as you, or someone at your unlocked computer: either can delete the password file and choose a new password, or use the commands without one. A browser extension you allow on every site can read the page. Another program on this computer can also keep the sign-in waiting with wrong guesses. Starting the dashboard again ends the wait.
 

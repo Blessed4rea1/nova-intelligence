@@ -38,7 +38,7 @@ nav button, #shows button { background: none; color: var(--ink); border-color: t
 nav button[aria-current], #shows button[aria-pressed="true"] { border-color: var(--main); color: var(--main); font-weight: 600; }
 #shows { margin-bottom: 1rem; }
 #turn { margin-top: 1rem; }
-.list { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.list { overflow-wrap: anywhere; list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .list li { display: grid; grid-template-columns: 10rem 1fr; gap: .25rem 1rem; padding: .9rem 1rem; }
 .list li + li { border-top: 1px solid var(--line); }
 .list h2 { margin: 0; font-size: 1rem; }

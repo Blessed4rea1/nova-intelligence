@@ -207,8 +207,8 @@ This opens a page in your browser. The first time, you choose a password of at l
 | Page | What it shows |
 |---|---|
 | Ask | A conversation with NOVA. You can ask about a file, a web page or what NOVA remembers, and approve what it needs. You can also give it a job of several steps, or have it do any of the work listed below |
-| Health | The local model, the task log, the model's last answers, and room on the disk |
-| Activity | Every task, action, command and sign-in NOVA recorded, newest first. You can pick those you approved, those that were not done, or those meant for a cloud model |
+| Health | The local model, the task log, the model's last answers, CIE's records, and room on the disk. For the sandbox and ALIA it shows how the last use went, because NOVA starts them only when you ask |
+| Activity | Every task, action, command and sign-in NOVA recorded, newest first. You can pick those you approved, those that were not done, or those meant for a cloud model. It looks again every 10 seconds, except while you read older entries |
 | Records | Whether every record passes its check, as with [`--verify`](#check-novas-records), and when the last backup was made |
 | Improvement | How the first version of each part CIE improves compares with the one in use, what was tried, and which versions were used |
 
@@ -229,6 +229,7 @@ The box that asks for your approval shows every changed line, the tests, the com
 
 - **It follows the same rules as the commands.** NOVA suggests an agent and runs nothing until you choose one. Opening a file or a page shows you exactly which, and you type a new 4-digit code to allow it once. A wrong code refuses it, and so does no answer within 5 minutes.
 - **A button at the top tells you** when NOVA needs your answer while you look at another page.
+- **Windows can notify you too**, if you press "Notify me" at the bottom of the Ask page and allow it in your browser. It appears only while you're looking at something else, and says only that NOVA waits, never what for. The page has to stay open. After a few minutes in the background, a browser may slow it down, so the notification can come a minute late. To turn it off, use your browser's settings for the page.
 - **It opens, changes and checks files only in the folders you name** when you start it, such as `--dashboard --folder C:\docs`. Without `--folder` that is the current folder, or the space's own folders with `--space`.
 - **The general assistant (`llm`) sees the conversation so far**, as much as fits in 4,000 bytes. The other agents see only the question in front of them. Answers about files, pages and memories are not passed on.
 - **The conversation isn't saved.** It is gone when you sign out, start a new one or stop NOVA. The task log records that a task ran, not what it said.

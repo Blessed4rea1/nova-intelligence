@@ -2,7 +2,7 @@
 // Text from NOVA is only ever added as text (textContent), never as part of the page's code.
 const $ = (id) => document.getElementById(id);
 const KEY = "nova-token";  // this tab only, and gone when it closes
-const EVERY = 60000;
+const EVERY = { health: 60000, activity: 10000 };  // pages that look again by themselves
 const STEP = 50;  // as many as NOVA sends at once
 const STATES = { ok: "Fine", look: "Look at this", problem: "Problem", nothing: "Nothing yet" };
 const PAGES = {
@@ -33,6 +33,11 @@ const KINDS = {
 };
 let timer = null, page = "ask", show = "all", skip = 0, asked = 0;
 const NO_WORK = { id: null, seen: 0, begun: false, busy: false };
+const TELL = {
+  granted: "Windows notifies you when NOVA needs your answer and you are looking at something else.",
+  denied: "This browser blocks NOVA's notifications. You can allow them in its settings for this page.",
+};
+let looking = false, drawn = "", told = null;
 let folders = [], visit = 0, work = NO_WORK, shown = null, following = null, listed = "";
 
 class NotNow extends Error {}
@@ -76,8 +81,6 @@ function showSignIn(note) {
 function showInside() {
   $("sign-in").hidden = true;
   $("inside").hidden = false;
-  clearInterval(timer);
-  timer = setInterval(() => { if (!document.hidden && page === "health") look(true); }, EVERY);
   turnTo("ask");
 }
 
@@ -147,6 +150,7 @@ async function showAsk() {
     drawWork(found, sent);
     follow();
     showModels();
+    drawTell();
     return "NOVA uses the model on this computer. It can be wrong. The conversation is not saved.";
   };
 }
@@ -199,6 +203,27 @@ async function chooseModel() {
   if (mine !== visit) return;
   await showModels();  // what is really in use now
   if (mine === visit) $("model-note").textContent = note;
+}
+
+function mayTell() {
+  return "Notification" in window ? Notification.permission : "denied";
+}
+
+function drawTell() {
+  $("tell").hidden = mayTell() !== "default";
+  $("tell-note").textContent = TELL[mayTell()] || "";
+}
+
+function tell(question) {  // Windows may show this to anyone, so it says nothing of the work
+  if (told) told.close();
+  told = null;
+  if (!question || document.hasFocus() || mayTell() !== "granted") return;
+  told = new Notification("NOVA needs your answer", {
+    body: "Open the dashboard to see what it asks.", tag: "nova" });
+  told.onclick = () => {
+    window.focus();
+    turnTo("ask");
+  };
 }
 
 function clearTalk() {
@@ -258,6 +283,7 @@ function drawState(found) {
   document.title = question ? "Your answer is needed - NOVA" : "NOVA";
   if ((question && question.id) === shown) return;  // or it would wipe what is being typed
   shown = question && question.id;
+  tell(question);
   $("question").replaceChildren(...(question ? [QUESTIONS[question.kind](question)] : []));
   if (question) $("question").scrollIntoView({ block: "nearest" });
 }
@@ -368,9 +394,12 @@ async function showRecords() {
   };
 }
 
-async function showActivity() {
-  const found = await call("POST", "/api/activity", { show, skip });
+async function showActivity(auto) {
+  const found = await call("POST", "/api/activity", { show, skip }, auto);
   return () => {
+    const now = JSON.stringify(found);
+    if (auto && now === drawn) return $("summary").textContent;  // or a selection would be lost
+    drawn = now;
     const lines = found.runs.map((run) => {
       const about = make("div");
       const notes = [run.approved ? "You approved it" : "", run.cloud ? "Cloud model: " + run.cloud : ""];
@@ -458,6 +487,7 @@ async function showCie() {
 }
 
 function empty() {
+  drawn = "";
   $("content").replaceChildren();
   $("shows").hidden = $("turn").hidden = $("talking").hidden = true;
   $("again").hidden = false;
@@ -473,6 +503,12 @@ function turnTo(name) {
     else button.removeAttribute("aria-current");
   }
   empty();
+  clearInterval(timer);
+  if (EVERY[page]) {
+    timer = setInterval(() => {  // older entries stay put while you read them
+      if (!document.hidden && !looking && skip === 0) look(true);
+    }, EVERY[page]);
+  }
   if (page === "ask") $("needs").hidden = true;
   else $("needs").hidden = shown === null;
   look(false);
@@ -480,8 +516,11 @@ function turnTo(name) {
 
 async function look(auto) {
   const mine = asked += 1;  // only the newest question may change the page
-  $("again").disabled = true;
-  if (!auto) $("summary").textContent = "Checking…";
+  looking = true;
+  if (!auto) {
+    $("again").disabled = true;
+    $("summary").textContent = "Checking…";
+  }
   try {
     const draw = await PAGES[page].show(auto);
     if (mine === asked) $("summary").textContent = draw();
@@ -492,7 +531,7 @@ async function look(auto) {
       $("summary").textContent = error.message;
     }
   } finally {
-    if (mine === asked) $("again").disabled = false;
+    if (mine === asked) looking = $("again").disabled = false;
   }
 }
 
@@ -524,6 +563,10 @@ $("kind").addEventListener("change", () => {
   chooseKind();
 });
 $("model").addEventListener("change", chooseModel);
+$("tell").addEventListener("click", async () => {
+  await Notification.requestPermission();
+  drawTell();
+});
 $("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
   const kind = $("kind").value, request = KINDS[kind].request ? $("request").value : "";

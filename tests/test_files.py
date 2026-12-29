@@ -214,6 +214,11 @@ class TestQuote(unittest.TestCase):
     def test_a_real_quote_passes_and_others_do_not(self):
         for answer, passed in (
                 (ANSWER, True), ('Nine.\n**QUOTE:** "the zebra-4417  gate opens at nine"', True),
+                (ANSWER.replace("\n", " "), True),
+                ('Nine. (**QUOTE**: "the zebra-4417 gate opens at nine")', True),
+                ("Nine.\nQUOTE:\n\nThe zebra-4417 gate opens at nine.", True),
+                ("Ten. QUOTE: The gate opens at ten.", False),
+                (ANSWER.replace("\n", " ") + " QUOTE: Tulips", False),
                 ("It opens at nine.", False), ("Nine.\nQUOTE:", False), ("Nine.\nQUOTE: .", False),
                 ("Ten.\nQUOTE: The gate opens at ten.", False), (ANSWER + "\nQUOTE: Tulips", False)):
             with self.subTest(answer):
