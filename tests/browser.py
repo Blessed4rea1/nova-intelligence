@@ -37,7 +37,7 @@ class PageError(AssertionError):
 
 
 class Browser:
-    def __init__(self, program):
+    def __init__(self, program, *more):
         self._folder = tempfile.mkdtemp(prefix="nova-browser-")
         self._numbers, self._link, self.events = itertools.count(1), None, []
         # Or a test run that is cut short would leave it running.
@@ -45,7 +45,7 @@ class Browser:
             [program, "--headless=new", "--remote-debugging-port=0", "--no-first-run",
              "--no-default-browser-check", "--disable-extensions", "--disable-sync",
              "--disable-background-networking", "--disable-component-update", "--disable-gpu",
-             "--user-data-dir=" + self._folder, "about:blank"],
+             "--user-data-dir=" + self._folder, *more, "about:blank"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env={k: v for k, v in os.environ.items() if not k.upper().endswith("_KEY")})
         try:

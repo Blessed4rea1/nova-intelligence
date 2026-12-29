@@ -156,7 +156,7 @@ class ServerBase(Base):
         super().setUp()
         signin.set_password(PASSWORD)
         self.provider = Local()
-        self.server = server.Dashboard(self.provider, self.data, port=0)
+        self.server = self.make_server()
         self.server.signin._clock = self.clock
         worker = threading.Thread(target=self.server.serve_forever, args=(0.01,))
         worker.start()
@@ -164,6 +164,9 @@ class ServerBase(Base):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.port = self.server.server_port
+
+    def make_server(self):
+        return server.Dashboard(self.provider, self.data, port=0)
 
     def send(self, method, path, body=None, drop=(), extra=(), **headers):
         """Send what the page would send, changed as asked. Returns (status, body, headers)."""
@@ -511,7 +514,7 @@ class TestHealth(Base):
             self.assertEqual(self.look()["Disk"], ("problem", "gone<U+202E>"))
 
 
-class TestCommand(Base):
+class CommandBase(Base):
     def start(self, *args, typed=(), port=0):
         typed = list(typed)
         with mock.patch.object(nova.getpass, "getpass", lambda _: typed.pop(0)), \
@@ -523,6 +526,8 @@ class TestCommand(Base):
         self.assertEqual(typed, [])
         return code
 
+
+class TestCommand(CommandBase):
     def test_the_first_time_and_after(self):
         self.assertEqual(self.start(typed=[PASSWORD, PASSWORD]), 0, self.err)
         self.assertNotIn(PASSWORD, self.out)

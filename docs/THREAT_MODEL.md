@@ -1,6 +1,6 @@
 # Threat model
 
-What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer, its dashboard, and the tests that run on GitHub. NOVA has no remote access and no accounts for other people yet. Review this again before it gets either.
+What could go wrong with NOVA, what stops it, and what doesn't. It describes `python -m nova_intelligence` on one person's Windows computer, its dashboard, which your own other devices can reach if you turn that on, and the tests that run on GitHub. NOVA has no accounts for other people yet. Review this again before it gets them.
 
 ## What is protected
 
@@ -65,7 +65,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 | Threat | What stops it |
 |---|---|
-| Another device connects to it | It listens only on `127.0.0.1`, which can't be reached from outside this computer |
+| Another device connects to it | It listens only on `127.0.0.1`, which can't be reached from outside this computer. With `--outside` a program you run here passes requests on, see [below](#reaching-it-from-your-other-devices) |
 | A website you have open sends it requests | They are refused unless they come from the dashboard's own page. Everything but the empty page needs the sign-in cookie and a second secret that only that page holds |
 | A website takes over a name that points to this computer (DNS rebinding) | Only the exact address is answered: `127.0.0.1` and the port of that copy, such as `8642` |
 | You mistake one copy of NOVA for another, or its sign-in opens another | Each has its own password, port and cookie, and its page says which copy it is |
@@ -96,6 +96,21 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_actions` and `test_page`, which runs the page in a real browser.
 
 **What this doesn't stop:** the sign-in keeps out websites and other Windows accounts. It can't keep out a program running as you, or someone at your unlocked computer: either can delete the password file and choose a new password, or use the commands without one. A browser extension you allow on every site can read the page. Another program on this computer can also keep the sign-in waiting with wrong guesses. Starting the dashboard again ends the wait.
+
+### Reaching it from your other devices
+
+`--dashboard --outside NAME` is off unless you type it, each time. NOVA still listens only on `127.0.0.1`. A connection service that you choose, install and run, such as Tailscale, receives the requests over an encrypted connection and passes them on. The rows above still hold, with these changes.
+
+| Threat | What stops it | Proved by |
+|---|---|---|
+| Someone who can reach the address knows or guesses the password | Each sign-in also takes a 6-digit code from your phone. A code is good once, for about a minute. The answer never says which of the two was wrong | `test_outside` |
+| Someone keeps guessing | A wait of one minute after three wrong tries, which doubles up to an hour. [Monitoring](../README.md#be-told-when-something-is-wrong) tells you after five in a day, and the log shows whether the password was right | `test_outside`, `test_monitor` |
+| A device is lost or left open | You are signed out after 10 minutes without use, and after 4 hours in any case. Signing in on another device ends its sign-in too | `test_outside` |
+| Someone listens on the way | The page works only at the `https://` name. Its cookie is sent only over encrypted connections and to that one name | `test_outside`, with a real browser and connection |
+| The second step is left out, or passed by | NOVA doesn't start without it, and then answers no other name, not even `127.0.0.1` | `test_outside` |
+| The key of the second step is read | It is stored encrypted for your Windows account. It is shown once, when you set it up | `test_outside` |
+
+**What this doesn't stop:** a connection service that you can't trust, or whose account someone takes over, since it can see or change what it passes on. A sign-in page that only looks like NOVA's and passes your password and code on at once: check the address. Anyone who can reach the address can keep the sign-in waiting with wrong tries; starting the dashboard again ends the wait. Whoever is signed in can approve actions on this computer, as you can.
 
 ## The tests on GitHub
 
@@ -134,7 +149,7 @@ All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_acti
 
 ## Still to do
 
-- Review the dashboard again each time it can do something new, and before it can be reached from another device
+- Review the dashboard again each time it can do something new, and before other people get to use it
 
 ## Keeping it true
 

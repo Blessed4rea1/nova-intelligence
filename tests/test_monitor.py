@@ -143,6 +143,10 @@ class TestLook(MonitorBase):
         self.command("sign-in", error="WRONG_PASSWORD")
         state, text = self.parts()["Sign-ins"]
         self.assertEqual((state, "typed 5 times" in text), ("problem", True))
+        self.assertNotIn("the password was right", text)
+        self.command("sign-in", error="WRONG_CODE")
+        text = self.parts()["Sign-ins"][1]
+        self.assertTrue("typed 6 times" in text and "the password was right" in text, text)
         with mock.patch.object(monitor.time, "time", return_value=time.time() + DAY + 60):
             self.assertEqual(self.parts()["Sign-ins"][0], "ok")
 

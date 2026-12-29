@@ -17,6 +17,10 @@
   <form method="post" autocomplete="on">
     <label for="password">Dashboard password</label>
     <input id="password" type="password" autocomplete="current-password" maxlength="200" required>
+    <div id="second" hidden>
+      <label for="second-code">Code from your authenticator app</label>
+      <input id="second-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+    </div>
     <button id="enter">Sign in</button>
     <p id="sign-in-note" class="note" role="alert"></p>
   </form>

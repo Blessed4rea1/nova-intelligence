@@ -76,7 +76,7 @@ function showSignIn(note) {
   $("inside").hidden = true;
   $("sign-in").hidden = false;
   $("sign-in-note").textContent = note;
-  $("password").value = "";
+  $("password").value = $("second-code").value = "";
   $("password").focus();
 }
 
@@ -539,17 +539,19 @@ async function look(auto) {
 
 $("sign-in").querySelector("form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const password = $("password").value;
+  const body = { password: $("password").value };
+  if (!$("second").hidden) body.code = $("second-code").value;
   $("enter").disabled = true;
   $("sign-in-note").textContent = "";
   try {
-    const found = await call("POST", "/api/sign-in", { password });
+    const found = await call("POST", "/api/sign-in", body);
     sessionStorage.setItem(KEY, found.token);
-    $("password").value = "";
+    $("password").value = $("second-code").value = "";
     showInside();
   } catch (error) {
     if (!(error instanceof NotNow)) throw error;
     $("sign-in-note").textContent = error.message;
+    $("second-code").value = "";
     $("password").select();
   } finally {
     $("enter").disabled = false;

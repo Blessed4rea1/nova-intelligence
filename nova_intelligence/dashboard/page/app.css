@@ -19,6 +19,7 @@ main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem; }
 
 #sign-in { max-width: 22rem; padding-top: 14vh; }
 form { display: grid; gap: .6rem; margin-top: 1.25rem; }
+#second { display: grid; gap: .6rem; }
 input, button, select, textarea { font: inherit; min-height: 2.75rem; border-radius: 6px; }
 input, select, textarea { width: 100%; padding: 0 .75rem; border: 1px solid var(--soft); background: var(--card); color: inherit; }
 button { padding: 0 1rem; border: 1px solid var(--main); background: var(--main); color: var(--on-main); cursor: pointer; }
