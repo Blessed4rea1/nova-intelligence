@@ -14,7 +14,7 @@ import uuid
 from collections import Counter
 from types import SimpleNamespace
 
-from nova_intelligence import backup, command_log, health, records, spaces
+from nova_intelligence import backup, command_log, health, records, releases, spaces
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -879,7 +879,10 @@ def handle(args, user, provider):
         command_log.refused((given or ["ask"])[0], args.space)
         raise
     if args.env is not None:
-        user.say("Copy: {}".format(args.env))
+        version = releases.running()
+        user.say("Copy: {}{}".format(args.env, (
+            ", version " + version if version else
+            "" if args.env == spaces.DEVELOPMENT else ", with no release yet")))
     if args.space is not None:
         user.say("Space: {}".format(args.space))
     if args.restore is not None:  # the one command whose folder must not exist yet
@@ -895,6 +898,9 @@ def handle(args, user, provider):
     if args.dashboard:
         return user.dashboard(args, provider)
     if args.alia is not None:
+        if releases.running():  # its sandbox and what that protects are in the project folder
+            raise Problem("ALIA works only from NOVA's project folder, not from a release. "
+                          "Leave out --env")
         return ask_alia(args, user, provider)
     if args.read is not None:
         return read_document(args, user, provider)
