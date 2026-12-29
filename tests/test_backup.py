@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence import backup, records
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.orchestration import Backups, Memories, TaskLog
@@ -135,7 +135,7 @@ class TestBackup(AskBase):
             return (mock.Mock(st_dev=-1, st_mode=found.st_mode) if path == self.data
                     else found)
         with mock.patch.object(backup, "back_up", return_value=(str(self.to), ["x"])), \
-                mock.patch.object(nova.os, "stat", elsewhere):
+                mock.patch.object(actions.os, "stat", elsewhere):
             self.run_nova("--backup", str(self.to), provider=Local())
         self.assertNotIn("same drive", self.out)
 

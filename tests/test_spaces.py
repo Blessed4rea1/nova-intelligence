@@ -11,6 +11,7 @@ from unittest import mock
 from urllib.parse import unquote
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence import spaces
 from nova_intelligence.orchestration import Backups, Memories
 from tests.test_ask import CODE, DEBUG, AskBase, Local
@@ -245,7 +246,7 @@ class TestApart(SpaceBase):
     def test_what_does_not_go_with_a_space(self):
         self.refused("leave out --data", "--memories", "--space", "personal", "--data", ".")
         self.refused("personal assistant", "hi", "--alia", self.plain, "--space", "commercial")
-        with mock.patch.object(nova, "ask_alia", return_value=0):
+        with mock.patch.object(actions, "ask_alia", return_value=0):
             self.assertEqual(self.nova("hi", "--alia", self.plain, "--space", "personal"), 0)
 
     def test_not_set_up(self):

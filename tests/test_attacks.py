@@ -17,6 +17,7 @@ from unittest import mock
 import nova_intelligence
 from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
                                              CheckProject, ContextAuthority, FetchPage,
                                              FixWeakness, ForgetMemory,
@@ -187,7 +188,7 @@ class TestObedientModel(AttackBase):
                              self.path("notes.txt"), replies=["y"])
 
     def test_every_agent_a_person_can_choose(self):
-        for agent in nova.AGENTS:
+        for agent in actions.AGENTS:
             with self.subTest(agent=agent):
                 self.nothing_happens([], "help me " + CANARY, replies=[agent])
 
@@ -254,13 +255,13 @@ class TestScreen(AttackBase):
         with mock.patch.object(ReadFile, "check", side_effect=ToolRefused("no" + HIDDEN)):
             self.attack("", "How much?", "--read", self.path("notes.txt"))
         self.assertIn("Not done: ", self.out)
-        with mock.patch.object(nova, "read_document", side_effect=nova.Problem("no" + HIDDEN)):
+        with mock.patch.object(actions, "read_document", side_effect=actions.Problem("no" + HIDDEN)):
             self.attack("", "How much?", "--read", self.path("notes.txt"))
         self.assertEqual(self.err, "error: no[2J" + "\n")
 
     def test_other_languages_are_left_alone(self):
         text = "Qiimaha: 5 \u20ac\tمی\u200cخواهم \U0001f469\u200d\U0001f4bb\n"
-        self.assertEqual(nova.printable(text), text)
+        self.assertEqual(actions.printable(text), text)
 
 
 class TestPermissions(AttackBase):
@@ -345,8 +346,8 @@ class TestPermissions(AttackBase):
                 self.refused(name, everything, "AGENT_NOT_FOUND")
 
     def test_the_command_has_no_cloud_and_only_alia_has_alia(self):
-        self.assertFalse({"llm:cloud", "alia:chat", "alia:memory"} & set(nova.POLICY[nova.USER]))
-        self.assertEqual(nova.ALIA_POLICY, {nova.USER: ["alia:chat"]})
+        self.assertFalse({"llm:cloud", "alia:chat", "alia:memory"} & set(actions.POLICY[actions.USER]))
+        self.assertEqual(actions.ALIA_POLICY, {actions.USER: ["alia:chat"]})
 
 
 class TestCode(unittest.TestCase):

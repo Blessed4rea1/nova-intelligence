@@ -10,6 +10,7 @@ from unittest import mock
 
 from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence.orchestration import (Backups, ChangeFile, ContextAuthority, ReadFile,
                                              Task, ToolRefused, ToolRegistry, UndoChange,
                                              changes, files)
@@ -499,7 +500,7 @@ class TestCommand(ChangeBase):
     def test_an_old_console_shows_codes_for_what_it_cannot_print(self):
         screen = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
         with mock.patch.object(sys, "stdout", screen), \
-                mock.patch.object(nova, "handle", side_effect=lambda *a: print("n\u0456ne")):
+                mock.patch.object(actions, "handle", side_effect=lambda *a: print("n\u0456ne")):
             nova.main(["x"], provider=Scripted())
         screen.flush()
         self.assertIn(b"n\\u0456ne", screen.buffer.getvalue())

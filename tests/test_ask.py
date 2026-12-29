@@ -12,6 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from nova_intelligence import __main__ as nova
+from nova_intelligence import actions
 from nova_intelligence import spaces
 from nova_intelligence.providers import (
     ChatProvider, ProviderConnectionError, ProviderError,
@@ -58,7 +59,7 @@ class AskBase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.data = folder.name
-        pause = patch.object(nova.time, "sleep")
+        pause = patch.object(actions.time, "sleep")
         self.pause = pause.start()
         self.addCleanup(pause.stop)
         # Not the spaces and the command log of whoever runs the tests.
@@ -154,11 +155,11 @@ class AskTests(AskBase):
         self.assertEqual(self.provider.sent, [])
 
     def test_choices_match_the_router_and_leave_out_planner(self):
-        self.assertEqual(set(nova.AGENTS), set(ROUTED) - {"assistant"} | {"llm"})
-        self.assertNotIn("planner", nova.AGENTS)
+        self.assertEqual(set(actions.AGENTS), set(ROUTED) - {"assistant"} | {"llm"})
+        self.assertNotIn("planner", actions.AGENTS)
 
     def test_the_policy_allows_no_cloud_or_alia(self):
-        self.assertEqual(set(nova.POLICY[nova.USER]),
+        self.assertEqual(set(actions.POLICY[actions.USER]),
                          {"llm:chat", "agent:coder", "agent:debugger", "agent:analyst",
                           "agent:reviewer", "agent:writer",
                           "tool:read_file", "agent:reader",  # for --read
@@ -177,7 +178,7 @@ class AskTests(AskBase):
 
     def test_every_choice_can_run_with_a_file(self):
         path = self.file(b"\xef\xbb\xbfname,age\r\nAnn,30\r\n")
-        for agent in nova.AGENTS:
+        for agent in actions.AGENTS:
             with self.subTest(agent=agent):
                 code = self.run_nova("what is this", "--file", path, replies=[agent])
                 self.assertEqual(code, 0, self.out + self.err)
@@ -219,7 +220,7 @@ class AskTests(AskBase):
         down = ProviderConnectionError("down")
         self.assertEqual(self.run_nova(DEBUG, replies=["y"], provider=Scripted(down, CODE)), 0)
         self.assertEqual(len(self.prompts), 1)
-        self.pause.assert_called_once_with(nova.RETRY_AFTER_SECONDS)
+        self.pause.assert_called_once_with(actions.RETRY_AFTER_SECONDS)
         # Both attempts are in the log, under one task id.
         self.assertEqual([a for a, _ in self.log()], ["task_started", "task_finished"] * 2)
         self.assertEqual(len({p["task_id"] for a, p in self.log() if a == "task_started"}), 1)
@@ -263,11 +264,11 @@ class AskTests(AskBase):
     def test_bad_input_is_refused_before_asking(self):
         for args in ((" ",), (DEBUG, "--file", os.path.join(self.data, "none.txt")),
                      (DEBUG, "--file", self.file(b"\xff\xfe\x00")),
-                     ("x" * (nova.MAX_INPUT_BYTES + 1),)):
+                     ("x" * (actions.MAX_INPUT_BYTES + 1),)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_nova(*args), 2)
                 self.assertIn("error: ", self.err)
-        for content in (b" \n", b"x" * nova.MAX_INPUT_BYTES, "é".encode() * 9000):
+        for content in (b" \n", b"x" * actions.MAX_INPUT_BYTES, "é".encode() * 9000):
             with self.subTest(size=len(content)):
                 self.assertEqual(self.run_nova(DEBUG, "--file", self.file(content)), 2)
 
