@@ -59,26 +59,49 @@
         <ul id="waiting"></ul>
       </section>
       <form id="ask">
-        <label for="kind">What should NOVA use?</label>
+        <label for="kind">What should NOVA do?</label>
         <select id="kind">
-          <option value="ask">Just the question</option>
-          <option value="read">A file</option>
-          <option value="web">A web page</option>
-          <option value="recall">What NOVA remembers</option>
-          <option value="do">A job of several steps</option>
+          <optgroup label="Answer a question">
+            <option value="ask">From the question alone</option>
+            <option value="read">From a file</option>
+            <option value="web">From a web page</option>
+            <option value="recall">From what NOVA remembers</option>
+            <option value="operate">From Git or Windows, with a command that only looks</option>
+          </optgroup>
+          <optgroup label="Work">
+            <option value="do">Do a job of several steps</option>
+            <option value="edit">Change a file</option>
+            <option value="undo">Undo a change</option>
+            <option value="test">Test a Python file</option>
+            <option value="defend">Look for weaknesses in a project</option>
+          </optgroup>
+          <optgroup label="Memory">
+            <option value="remember">Remember something</option>
+            <option value="memories">Show everything NOVA remembers</option>
+            <option value="forget">Forget one memory</option>
+          </optgroup>
+          <optgroup label="MCP programs">
+            <option value="connect">Show or review a program</option>
+            <option value="use">Use a program</option>
+          </optgroup>
         </select>
         <div id="about-part" hidden>
           <label id="about-label" for="about"></label>
           <input id="about" autocomplete="off" spellcheck="false" maxlength="2000">
           <p id="about-note" class="soft"></p>
         </div>
-        <label id="request-label" for="request">Your question</label>
-        <textarea id="request" rows="4" maxlength="8000"></textarea>
+        <div id="request-part">
+          <label id="request-label" for="request"></label>
+          <textarea id="request" rows="4" maxlength="8000"></textarea>
+        </div>
         <div class="buttons">
-          <button id="send">Ask</button>
+          <button id="send">Send</button>
           <button id="fresh" type="button" class="quiet">New conversation</button>
         </div>
         <p id="ask-note" class="note" role="alert"></p>
+        <label for="model">Model, always one stored on this computer</label>
+        <select id="model" disabled></select>
+        <p id="model-note" class="soft" role="status"></p>
       </form>
     </section>
     <div id="turn" hidden>

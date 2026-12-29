@@ -27,6 +27,16 @@ def _within(path, folder):
     return path.startswith(folder)
 
 
+def inside(path, folders):
+    """Whether path is one of folders or somewhere below one, wherever links lead."""
+    def drive(place):
+        return os.path.normcase(os.path.splitdrive(os.path.abspath(place))[0])
+    # Following a network path would already contact the computer it names.
+    if drive(path).startswith("\\\\") and drive(path) not in map(drive, folders):
+        return False
+    return any(_within(_real(path), _real(folder)) for folder in folders)
+
+
 def _path(value):
     if (not isinstance(value, str) or not os.path.isabs(value)
             or os.name == "nt" and not os.path.splitdrive(value)[0].endswith(":")):

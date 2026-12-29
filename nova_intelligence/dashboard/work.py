@@ -6,25 +6,39 @@ the thread waits here until the page sends the answer. Nothing is saved: the con
 gone when they sign out or NOVA stops.
 """
 import os
+import re
 import secrets
 import sys
 import threading
 
-from nova_intelligence import actions
+from nova_intelligence import actions, spaces
 from nova_intelligence.orchestration.limited_run import stop_when
 from nova_intelligence.orchestration.tools import APPROVAL_SECONDS
 
 ASK_SECONDS = 1800.0
 CLOSING_SECONDS = 5.0
-# What the page can start, and whether it needs a file or an address as well.
-KINDS = {"ask": False, "read": True, "web": True, "recall": False, "do": False}
+NO, MAY, MUST = "no", "may", "must"
+# What the page can start. Whether it comes with a file, folder, address, number or name, and
+# whether with a request.
+KINDS = {"ask": (NO, MUST), "read": (MUST, MUST), "web": (MUST, MUST), "recall": (NO, MUST),
+         "do": (NO, MAY), "edit": (MUST, MUST), "undo": (MAY, NO), "test": (MUST, MAY),
+         "defend": (MAY, NO), "operate": (MAY, MUST), "remember": (NO, MUST),
+         "memories": (NO, NO), "forget": (MUST, NO), "connect": (MAY, NO), "use": (MUST, MUST)}
 OWN_STEPS = "A job with steps of your own"
+TITLES = {"edit": "Change", "undo": "Undo a change", "test": "Test",
+          "defend": "Look for weaknesses", "operate": "Look", "remember": "Remember",
+          "memories": "Show what NOVA remembers", "forget": "Forget memory",
+          "connect": "Programs", "use": "Use"}
 MAX_WAITING = 5
 MAX_KEPT = 30  # the newest that the page can show again after it is loaded anew
 
 
 class Busy(Exception):
     """NOVA can't take this until it has finished something."""
+
+
+class Unusable(Exception):
+    """The page has to ask for something else, for the reason given."""
 
 
 class Work(actions.User):
@@ -49,28 +63,20 @@ class Work(actions.User):
         stop_when(lambda: self._stop)
         try:
             actions.run(self._args, self, self._provider)
-        except KeyboardInterrupt:
-            self._end("say", "Stopped.")
         except BaseException as exc:  # its text may be private
             name = type(exc).__name__
             print("The dashboard's work failed ({}).".format(name), file=sys.stderr)
-            self._end("problem", "Something went wrong inside NOVA ({}).".format(name))
+            self.problem("Something went wrong inside NOVA ({}).".format(name))
         finally:
             with self._changed:
                 self.busy = False
             self._ended()
 
-    def _end(self, kind, text):
-        with self._changed:
-            if not self._closed:
-                self._lines.append({"kind": kind, "text": text})
-
     # ---- for the command
     def _add(self, kind, text):
         with self._changed:
-            if self._stop:
-                raise KeyboardInterrupt
-            self._lines.append({"kind": kind, "text": actions.printable(text)})
+            if not self._closed:  # after a stop too, so that you hear what an action did
+                self._lines.append({"kind": kind, "text": actions.printable(text)})
 
     def say(self, text):
         self._add("say", text)
@@ -149,8 +155,9 @@ class Work(actions.User):
             return True
 
     def stop(self):
-        """Refuse what is waiting for an answer, throw away what a model is writing, and go no
-        further. An action that has begun is left to finish."""
+        """Refuse what is waiting for an answer and throw away what a model is writing. From now
+        on every question and every model stops the command, so nothing new can begin. An
+        action that has begun is left to finish, and the command may still say what it did."""
         with self._changed:
             self._stop = True
             self._question = None
@@ -177,23 +184,42 @@ class Desk:
         self._lock = threading.Lock()
         self._running, self._works, self._talk = None, [], []
 
+    def use(self, provider):
+        """What is asked from now on goes to this model."""
+        with self._lock:
+            self._provider = provider
+
     def start(self, owner, allowed, kind, request, about):
         """allowed: whether the sign-in still holds, checked again so that none slips past
         ``close``. Returns the work's id, or None if it doesn't. It may have to wait."""
-        given = {}
-        if kind == "read":  # a plain name is looked for in the first folder
-            given["read"] = os.path.join(self.folders[0], about.strip().strip('"'))
+        about = (about or "").strip().strip('"')
+        title = ": ".join(filter(None, (TITLES.get(kind), about, request.strip()))) or OWN_STEPS
+        given = {"folder": self._given and list(self._given),
+                 "request": request if request.strip() or kind == "do" else None}
+        if kind in ("read", "edit", "test"):  # a plain name is looked for in the first folder
+            given[kind] = os.path.join(self.folders[0], about)
+        elif kind in ("defend", "operate"):
+            folder = os.path.join(self.folders[0], about)
+            if not spaces.inside(folder, self.folders):
+                raise Unusable("NOVA can look only in: {}".format(", ".join(self.folders)))
+            given.update({"defend": folder, "folder": None} if kind == "defend"
+                         else {"operate": True, "folder": [folder]})
+        elif kind == "forget":
+            if not re.fullmatch(r"[0-9]{1,9}", about):
+                raise Unusable("Type the number of the memory.")
+            given[kind] = int(about)
+        elif kind in ("undo", "connect"):
+            given[kind] = about or {"undo": actions.NEWEST, "connect": actions.ALL}[kind]
         elif kind != "ask":
-            given[kind] = about if KINDS[kind] else True
-        args = actions.options(
-            request=request, folder=self._given and list(self._given), space=self._space,
-            data=None if self._space else self._data, **given)
+            given[kind] = about or True
+        args = actions.options(space=self._space, data=None if self._space else self._data,
+                               **given)
         with self._lock:
             if not allowed():
                 return None
             if sum(work.waiting for work in self._works) >= MAX_WAITING:
                 raise Busy
-            work = Work(owner, request.strip() or OWN_STEPS, args, self._provider, self._talk,
+            work = Work(owner, title, args, self._provider, self._talk,
                         self.folders[0], self._next)
             self._works.append(work)
             while len(self._works) > MAX_KEPT and not self._works[0].busy:

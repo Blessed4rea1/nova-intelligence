@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from nova_intelligence import command_log, health, history
 from nova_intelligence.dashboard.signin import SignIn
-from nova_intelligence.dashboard.work import KINDS, Busy, Desk
+from nova_intelligence.dashboard.work import KINDS, MUST, NO, Busy, Desk, Unusable
+from nova_intelligence.providers import ProviderError
 
 HOST, PORT = "127.0.0.1", 8642
 COOKIE = "nova_dashboard"
@@ -239,16 +240,18 @@ class Handler(BaseHTTPRequestHandler):
         kind, request, about = (body.get(name) for name in ("kind", "request", "about"))
         if (set(body) != {"kind", "request", "about"} or not isinstance(kind, str)
                 or kind not in KINDS or not isinstance(request, str)
-                or (not isinstance(about, str) or len(about) > MAX_ABOUT if KINDS[kind]
-                    else about is not None)):
+                or not isinstance(about, str) or len(about) > MAX_ABOUT
+                or KINDS[kind][0] == NO and about or KINDS[kind][1] == NO and request):
             raise Refused(400, "That request can't be used.")
-        if not request.strip() and kind != "do":  # then you type the steps yourself
-            raise Refused(400, "Type a question first.")
-        if about is not None and not about.strip():
-            raise Refused(400, "Name the file or the address too.")
+        if KINDS[kind][1] == MUST and not request.strip():
+            raise Refused(400, "Say what you want first.")
+        if KINDS[kind][0] == MUST and not about.strip():
+            raise Refused(400, "Fill in the other box too.")
         try:
             work = self.server.desk.start(
                 self.owner, lambda: self.server.signin.holds(self.owner), kind, request, about)
+        except Unusable as exc:
+            raise Refused(400, str(exc)) from None
         except Busy:
             raise Refused(409, "Five requests are waiting already. Let one finish first."
                           ) from None
@@ -280,6 +283,30 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(409, "That has ended already.")
         self._send(200, {})
 
+    def models(self, body):
+        provider = self.server.provider
+        try:
+            found, note = provider.models(), ""
+        except ProviderError as exc:
+            found, note = [], health.CHECKS.get(type(exc), health.UNREADABLE)
+        self._send(200, {"model": provider.model, "models": found, "note": note})
+
+    def model(self, body):
+        name = body.get("name")
+        if set(body) != {"name"} or not isinstance(name, str):
+            raise Refused(400, "That request can't be used.")
+        try:
+            if name not in self.server.provider.models():
+                raise Refused(409, "That model isn't on this computer.")
+            provider = self.server.provider.using(name)
+            provider.check()
+        except ProviderError as exc:
+            raise Refused(409, "That model can't be used: {}".format(
+                health.CHECKS.get(type(exc), health.UNREADABLE))) from None
+        self.server.provider = provider
+        self.server.desk.use(provider)
+        self._send(200, {"model": provider.model})
+
     def forget(self, body):
         try:
             self.server.desk.forget()
@@ -293,7 +320,8 @@ ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"):
            ("GET", "/api/records"): Handler.records, ("GET", "/api/cie"): Handler.cie,
            ("POST", "/api/ask"): Handler.ask, ("POST", "/api/work"): Handler.work,
            ("POST", "/api/answer"): Handler.answer, ("POST", "/api/stop"): Handler.stop,
-           ("POST", "/api/forget"): Handler.forget}
+           ("POST", "/api/forget"): Handler.forget,
+           ("GET", "/api/models"): Handler.models, ("POST", "/api/model"): Handler.model}
 
 
 def run(server):
