@@ -144,7 +144,7 @@ class Browser:
             except subprocess.TimeoutExpired:
                 pass
             _api()["CloseHandle"](self._job)  # ends whatever of it is left
-            self._process.wait(10)
+            self._process.wait(60)  # a busy computer can take long over it
             for _ in range(40):  # Windows holds the files for a moment
                 shutil.rmtree(self._folder, ignore_errors=True)
                 if not os.path.exists(self._folder):

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree
 
-from nova_intelligence import backup, crypt, offsite, releases, spaces
+from nova_intelligence import backup, crypt, offsite, releases, spaces, timetable
 from nova_intelligence.orchestration import Memories
 from nova_intelligence.providers import DailyLimit
 from tests.test_ask import AskBase
@@ -287,7 +287,7 @@ class TestSchedule(OffsiteBase):
                 seen.append(Path(command[-1]).read_bytes().decode("utf-16"))
             self.assertEqual(set(more["env"]), {"SystemRoot"})
             return subprocess.CompletedProcess(command, 0, b"")
-        with mock.patch.object(offsite.subprocess, "run", run):
+        with mock.patch.object(timetable.subprocess, "run", run):
             self.offsite("schedule", "--env", "production", "--at", "19:30")
             self.offsite("unschedule", "--env", "production")
         create, text, delete = seen
@@ -306,7 +306,7 @@ class TestSchedule(OffsiteBase):
         self.assertTrue(found["StartBoundary"].endswith("T19:30:00"))
 
     def test_what_is_refused(self):
-        with mock.patch.object(offsite.subprocess, "run") as run:
+        with mock.patch.object(timetable.subprocess, "run") as run:
             self.offsite("schedule", "--env", "production", "--at", "19:30", code=2)
             self.set_up()
             for at in ("24:00", "7", "19:60", "19:30</StartBoundary>"):

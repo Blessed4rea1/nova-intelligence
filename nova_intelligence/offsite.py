@@ -29,15 +29,13 @@ import os
 import re
 import secrets
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
 import unicodedata
 import zipfile
-from html import escape
 
-from . import backup, command_log, crypt, releases, spaces
+from . import backup, command_log, crypt, releases, spaces, timetable
 from .actions import options
 from .cie import durable
 from .orchestration.programs import _load
@@ -49,38 +47,6 @@ MIN_LENGTH, MAX_LENGTH = 12, 200
 SCRYPT = {"n": 2 ** 17, "r": 8, "p": 1, "maxmem": 2 ** 28}
 SETTINGS = ("spaces.json", "dashboard.json", releases.INSTALLED)
 AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
-TASK_SECONDS = 60
-TASK = """<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>{about}</Description></RegistrationInfo>
-  <Triggers>
-    <CalendarTrigger>
-      <StartBoundary>2026-01-01T{at}:00</StartBoundary>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>{program}</Command>
-      <Arguments>{arguments}</Arguments>
-      <WorkingDirectory>{folder}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"""
 
 
 class OffsiteProblem(RuntimeError):
@@ -270,37 +236,12 @@ def task_name(copy):
     return "NOVA encrypted backup ({})".format(copy)
 
 
-def task(copy, at):
-    """What Windows is told. It runs as you, only while you are signed in, without a window."""
-    program = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    return TASK.format(
-        about=escape("Makes NOVA's encrypted backup of the {} copy.".format(copy)), at=at,
-        program=escape(program if os.path.exists(program) else sys.executable),
-        arguments=escape("-m nova_intelligence.offsite run --env " + copy),
-        folder=escape(os.path.dirname(releases.CODE)))
-
-
-def _schtasks(*args):
-    root = os.environ.get("SystemRoot", r"C:\Windows")
-    done = subprocess.run([os.path.join(root, "System32", "schtasks.exe"), *args],
-                          env={"SystemRoot": root}, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TASK_SECONDS)
-    if done.returncode:
-        raise OffsiteProblem("Windows did not accept that: {}".format(
-            visible(done.stdout.decode("oem", "replace").strip())))
-
-
 def schedule(copy, at):
     if not AT.fullmatch(at):
         raise OffsiteProblem("give the time as hours and minutes, such as 19:00")
-    if releases.running():  # that folder's release may be replaced, and this one stays
-        raise OffsiteProblem("run this in NOVA's project folder")
     _set_up(copy)
-    with tempfile.TemporaryDirectory() as top:
-        path = os.path.join(top, "task.xml")
-        with open(path, "w", encoding="utf-16") as file:
-            file.write(task(copy, at))
-        _schtasks("/Create", "/TN", task_name(copy), "/XML", path)
+    timetable.add(task_name(copy), "Makes NOVA's encrypted backup of the {} copy.".format(copy),
+                  ["-m", "nova_intelligence.offsite", "run", "--env", copy], at)
 
 
 # ---- the command
@@ -332,7 +273,7 @@ def _do(args):
         print("Windows will make this backup every day at {}, or once you are back if the "
               "computer was off.".format(args.at))
     elif args.command == "unschedule":
-        _schtasks("/Delete", "/TN", task_name(args.env), "/F")
+        timetable.remove(task_name(args.env))
         print("The schedule is gone. Your backups are still there.")
     else:
         password = getpass.getpass("Backup password (hidden): ")
@@ -384,8 +325,8 @@ def main(argv=None):
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.")
         return 1
-    except (RuntimeError, ToolRefused, OSError, sqlite3.DatabaseError, zipfile.BadZipFile,
-            subprocess.SubprocessError) as exc:
+    except (RuntimeError, ToolRefused, OSError, sqlite3.DatabaseError,
+            zipfile.BadZipFile) as exc:
         print("error: {}".format(visible(str(exc))), file=sys.stderr)
         return 2
 

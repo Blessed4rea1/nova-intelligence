@@ -127,7 +127,8 @@ class TestKept(Base):
         parts = self.parts()
         self.assertEqual(list(parts), [
             "Task log", "CIE's records", "The router's records", "Memory",
-            "Backups of changed files", "Reviewed programs", history.COMMANDS, "Last backup"])
+            "Backups of changed files", "Reviewed programs", history.COMMANDS, "Last backup",
+            "Encrypted backup", "Monitoring"])
         self.assertEqual([parts[n][0] for n in ("Task log", "The router's records", "Memory",
                                                 history.COMMANDS)],
                          ["ok", "ok", "nothing", "nothing"])
