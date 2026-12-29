@@ -203,7 +203,8 @@ class TestServer(ServerBase):
         status, data, _ = self.send("GET", "/api/health", **mine)
         self.assertEqual(status, 200)
         self.assertEqual([p["name"] for p in json.loads(data)["parts"]],
-                         ["Model", "Task log", "Disk"])
+                         ["Model", "Task log", "Sandbox", "ALIA", "CIE's records",
+                          "The router's records", "Disk"])
         self.assertEqual(self.send("POST", "/api/sign-out", **mine)[0], 200)
         self.assertEqual(self.send("GET", "/api/health", **mine)[0], 401)
         self.assertEqual(self.commands(), [("command:sign-in", "done")])
@@ -443,7 +444,9 @@ class TestHealth(Base):
     def test_well(self):
         parts = self.look()
         self.assertEqual({n: s for n, (s, _) in parts.items()},
-                         {"Model": "ok", "Task log": "nothing", "Disk": "ok"})
+                         {"Model": "ok", "Task log": "nothing", "Sandbox": "nothing",
+                          "ALIA": "nothing", "CIE's records": "nothing",
+                          "The router's records": "nothing", "Disk": "ok"})
         self.assertIn("Q4<U+001B>[2J", parts["Model"][1])  # hidden characters show
         self.assertEqual(os.listdir(self.data), [])  # it only looks
 
@@ -470,6 +473,35 @@ class TestHealth(Base):
         self.assertEqual(parts["Task log"][0], "problem")
         self.assertNotIn("Answers", parts)
         self.assertEqual(parts["Disk"][0], "ok")
+
+    def test_the_last_time_the_sandbox_and_alia_were_used(self):
+        def used(name, error):
+            return {"name": name, "result": error, "at": 86400.0 * 400, "cloud": None,
+                    "approved": True}
+
+        for name, what in (("Sandbox", "tool:run_tests"), ("ALIA", "alia")):
+            for results, state in ((["done"], "ok"), (["done", "failed: X"], "look"),
+                                   (["failed: X", "done"], "ok"), (["refused: X"], "nothing"),
+                                   (["done", "refused: X"], "ok"), (["not finished"], "nothing")):
+                did = [used(what, result) for result in results] + [used("tool:x", "failed: X")]
+                with self.subTest(name=name, results=results), mock.patch.object(
+                        health.records, "tasks", return_value=("x", did)):
+                    found = self.look()[name]
+                    self.assertEqual(found[0], state)
+                    self.assertEqual("1971" in found[1], state != "nothing")
+
+    def test_cie_with_a_changed_record(self):
+        path = os.path.join(self.data, "nova_cie.db")
+        with mock.patch.object(health.records, "cie", side_effect=lambda path: (
+                "fine" if path.endswith("router.db") else self.fail_check())):
+            parts = self.look()
+        self.assertEqual(parts["The router's records"], ("ok", "fine"))
+        self.assertEqual(parts["CIE's records"], ("problem", "its settings differ"))
+        Path(path).write_bytes(b"damaged!")
+        self.assertEqual(self.look()["CIE's records"][0], "problem")
+
+    def fail_check(self):
+        raise health.records.Wrong("its settings differ")
 
     def test_a_full_disk(self):
         with mock.patch.object(health.shutil, "disk_usage", return_value=mock.Mock(

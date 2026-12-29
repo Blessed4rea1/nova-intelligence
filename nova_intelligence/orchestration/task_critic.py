@@ -101,7 +101,8 @@ def check_quote(task_input, answer):
     def plain(text):
         return " ".join(re.sub(r"[\"'\u2018\u2019\u201c\u201d*`]", "", text).split()).lower()
 
-    quotes = [plain(q).rstrip(".") for q in re.findall(r"^\W*QUOTE\W*:(.*)", answer, re.M)]
+    # Small models also write it on the answer's own line, or with the words below it.
+    quotes = [plain(q).rstrip(".)]") for q in re.findall(r"\bQUOTE\W*:\s*(.*)", answer)]
     found = len(quotes) == 1 and len(quotes[0]) >= 3 and quotes[0] in plain(
         task_input["material"])
     return checks + [{"check": QUOTED, "passed": found, "detail": None}]

@@ -213,17 +213,17 @@ def summary(did):
         return []
     results = Counter(run["result"].split(":")[0] for run in did)
     lines = ["What NOVA did: {:,} steps since {}. {}.".format(
-        len(did), _when(did[0]["at"]),
+        len(did), when(did[0]["at"]),
         ", ".join("{:,} {}".format(n, result) for result, n in results.most_common()))]
     lines.append("{:,} of them were for a cloud model. You approved {:,}. The newest:".format(
         sum(run["cloud"] is not None for run in did), sum(run["approved"] for run in did)))
     for run in reversed(did[-SHOWN:]):
         lines.append("  {}  {}{}{}, {}".format(
-            _when(run["at"]), run["name"],
+            when(run["at"]), run["name"],
             ", cloud model from " + run["cloud"] if run["cloud"] else "",
             ", approved" if run["approved"] else "", run["result"]))
     return lines
 
 
-def _when(at):
+def when(at):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
