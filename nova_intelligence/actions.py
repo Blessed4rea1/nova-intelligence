@@ -866,6 +866,8 @@ COMMANDS = ("status", "verify", "backup", "restore", "alia", "read", "edit", "un
 
 
 def handle(args, user, provider):
+    if args.outside is not None and not args.dashboard:
+        raise Problem("--outside belongs to --dashboard")
     if args.defend is not None:  # the folder you name is the only one it may look in
         if args.folder:
             raise Problem("--defend names its folder itself, so leave out --folder")
@@ -960,7 +962,8 @@ def handle(args, user, provider):
 def options(**given):
     """What ``run`` takes from a front end that has no command line."""
     return SimpleNamespace(**{**dict.fromkeys(
-        (*COMMANDS, "request", "file", "folder", "data", "space", "env")), **given})
+        (*COMMANDS, "request", "file", "folder", "data", "space", "env", "outside")),
+        **given})
 
 
 def run(args, user, provider):

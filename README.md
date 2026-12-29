@@ -241,7 +241,7 @@ The box that asks for your approval shows every changed line, the tests, the com
 - **Improvement asks both versions the same questions again**, which takes a few seconds the first time. They are made-up messages or fixed examples, so real use can differ. CIE's own notes on what it tried are not protected by a hash chain, as [explained below](#check-novas-records).
 - **"Last backup" is only what NOVA recorded.** It can't tell whether you still have that backup.
 
-- **Only this computer can open it**, at `http://127.0.0.1:8642/`, or [another number](#keep-development-testing-and-production-apart) for the other copies. The name `localhost` is refused on purpose. It isn't available on your phone, but it fits a small window.
+- **Only this computer can open it**, unless you [allow your other devices](#open-the-dashboard-from-your-other-devices), at `http://127.0.0.1:8642/`, or [another number](#keep-development-testing-and-production-apart) for the other copies. The name `localhost` is refused on purpose. It fits a small window, too.
 - **If NOVA says its address is taken**, another NOVA may be showing the dashboard. If not, some other program is using the address, so don't type your password there.
 - **You are signed out** after 30 minutes without use, after 12 hours, or when you sign in somewhere else. After five wrong passwords you have to wait, 15 seconds at first and up to 5 minutes. Starting the dashboard again ends the wait.
 - **If you forget the password**, delete `.nova\dashboard.json` in your user folder and choose a new one. That file holds only a scrambled form of it, and backups leave it out.
@@ -249,6 +249,32 @@ The box that asks for your approval shows every changed line, the tests, the com
 - With `--data FOLDER` or `--space NAME`, it shows that folder or space, and only that one.
 
 The sign-in keeps out websites and other Windows accounts. It doesn't keep out someone using your own Windows account, or a program running as you. See the [threat model](docs/THREAT_MODEL.md#the-dashboard).
+
+### Open the dashboard from your other devices
+This is off unless you turn it on, each time you start the dashboard:
+
+```bash
+python -m nova_intelligence --dashboard --outside my-pc.example.ts.net
+```
+
+NOVA itself still answers only this computer. You also need a **connection service** on this computer. It gives you an address starting with `https://`, encrypts the connection, and passes requests on to `127.0.0.1:8642`, or the [port of another copy](#keep-development-testing-and-production-apart). NOVA doesn't install, start or change one, and you don't need to open anything in your router or firewall.
+
+1. Set up the service, and give NOVA the name it shows, without `https://`. It must pass that name on unchanged. With [Tailscale](https://tailscale.com/kb/1312/serve) the command is `tailscale serve 8642`, which works until you press Ctrl+C.
+2. The first time, NOVA shows a key to type into an authenticator app on your phone, and asks for the code the app then shows.
+3. Open the `https://` address on your phone, or on this computer. While `--outside` is on, `http://127.0.0.1:8642/` is refused.
+
+- **Each sign-in takes the password and a new code.** A code works once.
+- **The limits are tighter.** After three wrong tries you wait a minute, then longer, up to an hour. You are signed out after 10 minutes without use, and after 4 hours.
+- **Whoever signs in can do what you can do on the page**, including approving changes to files.
+- **If you lose the phone**, delete `.nova\second.json` in your user folder and set it up again. Each copy has its own, and backups leave it out.
+- **To turn it off**, stop the dashboard and the service.
+
+| Service | Who can reach the sign-in page | Cost and terms, checked in December 2026 |
+|---|---|---|
+| [Tailscale](https://tailscale.com/pricing) | Only devices in your own private network. Don't use its Funnel, which opens it to everyone | Free for non-commercial use only. For a business, from $8 per user a month |
+| [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) | Everyone on the internet, unless you add its access rules | Needs your own domain. Read its terms before business use |
+
+Check the terms again before you use one, above all for a business.
 
 ### Keep development, testing and production apart
 ```bash

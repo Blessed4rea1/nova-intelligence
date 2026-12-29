@@ -23,6 +23,8 @@ MIN_LENGTH, MAX_LENGTH = 12, 200
 SCRYPT = {"n": 2 ** 17, "r": 8, "p": 1, "maxmem": 2 ** 28}  # about half a second
 FREE_TRIES, FIRST_WAIT, LONGEST_WAIT = 5, 15.0, 300.0
 IDLE_SECONDS, LONGEST_SECONDS = 30 * 60.0, 12 * 3600.0
+INSIDE = (FREE_TRIES, FIRST_WAIT, LONGEST_WAIT, IDLE_SECONDS, LONGEST_SECONDS)
+OUTSIDE = (3, 60.0, 3600.0, 10 * 60.0, 4 * 3600.0)  # the same, when other devices can reach it
 HEX = re.compile(r"[0-9a-f]{64}")
 
 
@@ -70,8 +72,12 @@ def load():
 class SignIn:
     """Checks passwords one at a time, so guesses sent together can't skip the wait."""
 
-    def __init__(self, record=lambda error: None, clock=time.monotonic):
-        """record is called with None for a sign-in and an error code for a wrong password."""
+    def __init__(self, record=lambda error: None, clock=time.monotonic, second=None):
+        """record is called with None for a sign-in and an error code for a wrong one. second
+        checks the codes of the second step, and makes the limits tighter."""
+        self._second = second
+        (self._free, self._first_wait, self._longest_wait, self._idle,
+         self._longest) = OUTSIDE if second else INSIDE
         self._salt, self._right = load()
         self._record, self._clock = record, clock
         self._lock = threading.Lock()  # for the sign-in below
@@ -79,21 +85,24 @@ class SignIn:
         self._wrong, self._open_at = 0, None
         self._session = None  # [cookie, token, began, last used]
 
-    def sign_in(self, password):
-        """Return ``(cookie, token)``, None if the password is wrong, or the seconds to wait."""
+    def sign_in(self, password, code=""):
+        """Return ``(cookie, token)``, None if anything is wrong, or the seconds to wait."""
         with self._checking:
             if self._open_at is not None and self._clock() < self._open_at:
                 return self._open_at - self._clock()
             right = (len(password) <= MAX_LENGTH
                      and hmac.compare_digest(_hash(password, self._salt), self._right))
-            if not right:
+            step = self._second.find(code) if self._second else None
+            if not right or self._second and step is None:
                 self._wrong += 1
-                late = self._wrong - FREE_TRIES
+                late = self._wrong - self._free
                 if late >= 0:
-                    self._open_at = self._clock() + min(FIRST_WAIT * 2 ** min(late, 10),
-                                                        LONGEST_WAIT)
-                self._record("WRONG_PASSWORD")
+                    self._open_at = self._clock() + min(self._first_wait * 2 ** min(late, 10),
+                                                        self._longest_wait)
+                self._record("WRONG_CODE" if right else "WRONG_PASSWORD")
                 return None
+            if self._second:
+                self._second.use(step)
             self._wrong, self._open_at = 0, None
             self._record(None)
             now = self._clock()
@@ -109,8 +118,8 @@ class SignIn:
             if self._session is None:
                 return False
             now = self._clock()
-            if (now - self._session[2] >= LONGEST_SECONDS
-                    or now - self._session[3] >= IDLE_SECONDS):
+            if (now - self._session[2] >= self._longest
+                    or now - self._session[3] >= self._idle):
                 self._session = None
                 return False
             same = [hmac.compare_digest(mine.encode(), str(given or "").encode("utf-8", "replace"))

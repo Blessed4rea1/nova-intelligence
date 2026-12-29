@@ -90,12 +90,16 @@ def _encrypted(runs, settled=True):
 
 def _guesses(runs):
     wrong = [run for run in runs if run["name"].startswith("command:sign-in")
-             and run["result"] == "refused: WRONG_PASSWORD" and time.time() - run["at"] < DAY]
+             and run["result"] in ("refused: WRONG_PASSWORD", "refused: WRONG_CODE") and time.time() - run["at"] < DAY]
     if len(wrong) < GUESSES:
-        return _part("Sign-ins", OK, "{} wrong passwords in the last day.".format(len(wrong)))
-    return _part("Sign-ins", PROBLEM, "A wrong dashboard password was typed {} times in the last "
-                                      "day, the newest on {}.".format(
-                                          len(wrong), records.when(wrong[-1]["at"])))
+        return _part("Sign-ins", OK, "{} wrong tries in the last day.".format(len(wrong)))
+    return _part("Sign-ins", PROBLEM, "A wrong dashboard password or code was typed {} times in "
+                                      "the last day, the newest on {}.{}".format(
+                                          len(wrong), records.when(wrong[-1]["at"]),
+                                          " With a wrong code, the password was right, so "
+                                          "choose a new one if that wasn't you." if any(
+                                              run["result"].endswith("CODE") for run in wrong)
+                                          else ""))
 
 
 def _release(copy):

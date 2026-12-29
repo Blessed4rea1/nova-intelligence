@@ -11,7 +11,7 @@ python -m nova_intelligence --do "a job of several steps"
 python -m nova_intelligence --status | --verify
 python -m nova_intelligence --backup FOLDER | --restore BACKUP --data NEW_FOLDER
 python -m nova_intelligence --alia PATH_TO_ALIA "your question"
-python -m nova_intelligence --dashboard
+python -m nova_intelligence --dashboard [--outside NAME]
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
 answer with Critic's label. It uses the local Ollama model only.
@@ -54,7 +54,9 @@ your questions until you press Enter alone. Then it logs out and stops ALIA.
 
 With --dashboard, NOVA shows a page in your browser, on this computer only. You choose its
 password the first time. It shows what NOVA did and whether it is well, and you can ask it
-things there. It may open files only in the folders you name with --folder.
+things there. It may open files only in the folders you name with --folder. With --outside,
+your other devices can reach it too, through a connection service you run yourself. Each
+sign-in then also takes a code from an authenticator app.
 """
 
 import argparse
@@ -63,14 +65,29 @@ import sys
 
 from nova_intelligence import releases, spaces
 from nova_intelligence.actions import ALL, NEWEST, Problem, User, printable, run
-from nova_intelligence.dashboard import server, signin
+from nova_intelligence.dashboard import outside, server, signin
 from nova_intelligence.orchestration import ask_at_terminal
 from nova_intelligence.providers import OllamaProvider
+
+
+def second_step():
+    """The check of the codes, set up first if this copy has none."""
+    if not outside.is_set():
+        key = outside.new_key()
+        print("Other devices need a second step to sign in. In an authenticator app on your "
+              "phone, add an account by typing this key, as time-based with 6 digits:\n\n    {}\n"
+              "\nAnyone with this key can make your codes. Don't photograph or send it, and clear "
+              "this window afterwards.".format(outside.shown(key)))
+        outside.save(key, getpass.getpass("The code the app shows (hidden): ").strip())
+        print("Saved. If you lose the phone, delete {} and set it up again.".format(
+            outside.path()))
+    return outside.Second(outside.load())
 
 
 def show_dashboard(args, provider):
     if args.request is not None:
         raise Problem("--dashboard takes no request")
+    name = outside.name(args.outside) if args.outside is not None else None
     if not signin.is_set():
         print("Choose a password for the dashboard, with at least {} characters. Don't use one "
               "you use elsewhere.".format(signin.MIN_LENGTH))
@@ -79,9 +96,10 @@ def show_dashboard(args, provider):
             raise Problem("the two were not the same, so no password was set")
         signin.set_password(password)
         print("Saved. If you forget it, delete {} and choose a new one.".format(signin.path()))
+    second = second_step() if name else None
     try:
         found = server.Dashboard(provider, args.data, args.space, folders=args.folder,
-                                 port=server.PORTS[spaces.copy()])
+                                 port=server.PORTS[spaces.copy()], outside=name, second=second)
     except OSError as exc:
         raise Problem("the dashboard can't use {}:{}. Another NOVA may be showing it. If not, "
                       "another program has taken its address, so don't type your password "
@@ -165,6 +183,10 @@ def main(argv=None, ask=input, provider=None):
                             "type its password at a hidden prompt")
     files.add_argument("--dashboard", action="store_true",
                        help="show NOVA in your browser, on this computer only, after you sign in")
+    parser.add_argument("--outside", metavar="NAME",
+                        help="with --dashboard: answer your other devices at https://NAME, "
+                             "which a connection service on this computer passes on. Each "
+                             "sign-in then takes a code too")
     parser.add_argument("--folder", action="append",
                         help="where --read, --do, --edit, --undo, --test and --dashboard may "
                              "look, or the Git project for --operate (default: the current "

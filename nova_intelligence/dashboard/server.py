@@ -1,6 +1,10 @@
 """The dashboard's web server. It answers only this computer, only its own page, and only a
 fixed list of addresses. Everything but the empty page needs the sign-in.
 
+With an outside name, a connection service on this computer passes requests on from your other
+devices. Then only that name is answered, over an encrypted connection, and each sign-in takes
+a second step.
+
 A website you have open, or a program on this computer, can send it anything. So each request
 is refused unless every check passes, and refusals say little.
 """
@@ -22,6 +26,7 @@ HOST, PORT = "127.0.0.1", 8642
 PORTS = {spaces.DEVELOPMENT: PORT, "testing": 8643, "production": 8644}
 COOKIE = "nova_dashboard"  # and the copy, as a browser gives one address's cookies to every port
 MARK = b'<span class="copy">development</span>'  # where the page says which copy it is
+SECOND = b'<div id="second" hidden>'  # the box for the code of the second step
 MAX_BODY, SECONDS = 4096, 10.0
 LONGER = {"/api/ask": 32768}  # more than NOVA takes, so that it can say so itself
 MAX_ABOUT = 2000
@@ -55,19 +60,29 @@ class Dashboard(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # on Windows it would let another program share the port
 
-    def __init__(self, provider, data, space=None, port=PORT, signin=None, *, folders=None):
+    def __init__(self, provider, data, space=None, port=PORT, signin=None, *, folders=None,
+                 outside=None, second=None):
+        if bool(outside) != bool(second):
+            raise ValueError("other devices need the second step")
         self.provider, self.data, self.space = provider, data, space
-        self.signin = signin or SignIn(self._record)
+        self.signin = signin or SignIn(self._record, second=second)
+        self.outside, self.headers = outside, dict(HEADERS)
         self.desk = Desk(provider, data, space, folders)
         self.cookie, self.files = "{}_{}".format(COOKIE, spaces.copy()), {}
         for address, (name, kind) in FILES.items():
             with open(os.path.join(PAGE, name), "rb") as file:
                 self.files[address] = (file.read().replace(MARK, MARK.replace(
-                    spaces.DEVELOPMENT.encode(), spaces.copy().encode())),
+                    spaces.DEVELOPMENT.encode(), spaces.copy().encode())).replace(
+                    SECOND, SECOND.replace(b" hidden", b"") if outside else SECOND),
                     kind + "; charset=utf-8")
         super().__init__((HOST, port), Handler)
         self.name = "{}:{}".format(HOST, self.server_port)
-        self.origin = "http://" + self.name
+        self.origin, self.flags = "http://" + self.name, "Path=/; HttpOnly; SameSite=Strict"
+        if outside:
+            self.name, self.origin = outside, "https://" + outside
+            # A browser keeps such a cookie to this one name, and to encrypted connections.
+            self.cookie, self.flags = "__Host-" + self.cookie, self.flags + "; Secure"
+            self.headers["Strict-Transport-Security"] = "max-age=31536000"
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -118,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body).encode("ascii")
         self.close_connection = True
         self.send_response(status)
-        for name, value in {**HEADERS, "Content-Type": kind, "Content-Length": str(len(body)),
+        for name, value in {**self.server.headers, "Content-Type": kind, "Content-Length": str(len(body)),
                             **headers}.items():
             self.send_header(name, value)
         self.end_headers()
@@ -203,26 +218,27 @@ class Handler(BaseHTTPRequestHandler):
         self.owner = cookies[0]
 
     def sign_in(self, body):
-        password = body.get("password")
-        if set(body) != {"password"} or not isinstance(password, str):
+        needed = {"password", "code"} if self.server.outside else {"password"}
+        if set(body) != needed or not all(isinstance(value, str) for value in body.values()):
             raise Refused(400, "That request can't be used.")
-        found = self.server.signin.sign_in(password)
+        found = self.server.signin.sign_in(**body)
+        if found is None and self.server.outside:  # and not which of the two
+            raise Refused(403, "That is not right. Check the password, and wait for a new code.")
         if found is None:
             raise Refused(403, "That is not the password.")
         if not isinstance(found, tuple):
             wait = int(found) + 1
-            raise Refused(429, "Too many wrong passwords. Try again in {} seconds.".format(wait),
+            raise Refused(429, "Too many wrong tries. Try again in {} seconds.".format(wait),
                           Retry_After=str(wait))
         self.server.desk.close()
         self._send(200, {"token": found[1]}, **{
-            "Set-Cookie": "{}={}; Path=/; HttpOnly; SameSite=Strict".format(
-                self.server.cookie, found[0])})
+            "Set-Cookie": "{}={}; {}".format(self.server.cookie, found[0], self.server.flags)})
 
     def sign_out(self, body):
         self.server.signin.sign_out()
         self.server.desk.close()
-        self._send(200, {}, **{"Set-Cookie": "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
-                               .format(self.server.cookie)})
+        self._send(200, {}, **{"Set-Cookie": "{}=; {}; Max-Age=0".format(
+            self.server.cookie, self.server.flags)})
 
     def health(self, body):
         found = health.look(self.server.provider, self.server.data)
@@ -331,10 +347,16 @@ ACTIONS = {("POST", "/api/sign-in"): Handler.sign_in, ("POST", "/api/sign-out"):
 
 def run(server):
     """Serve until Ctrl+C."""
-    command_log.recorded("dashboard", server.space, lambda: 0)
+    command_log.recorded("dashboard-outside" if server.outside else "dashboard", server.space,
+                         lambda: 0)
+    if server.outside:
+        print("Your other devices can reach the dashboard at {}/ while your connection service "
+              "passes it on to {}:{}. Use that address here too.".format(
+                  server.origin, HOST, server.server_port))
     print("The dashboard is at {}/\nKeep this window open. Press Ctrl+C here to stop it.".format(
         server.origin), flush=True)
-    webbrowser.open(server.origin + "/")
+    if not server.outside:  # the service may not be running yet
+        webbrowser.open(server.origin + "/")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
