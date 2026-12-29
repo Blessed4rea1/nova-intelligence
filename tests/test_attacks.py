@@ -383,7 +383,7 @@ class TestCode(unittest.TestCase):
         "crypt.py": {"windows"},
         "dashboard/server.py": {"network", "programs"},  # it opens your browser
         "key_check.py": {"programs"},
-        "offsite.py": {"programs"},  # it tells Windows when to make the backups
+        "monitor.py": {"programs"},  # it shows Windows notifications
         "orchestration/changes.py": {"windows"},
         "orchestration/commands.py": {"programs", "windows"},
         "orchestration/defence.py": {"programs"},
@@ -396,6 +396,7 @@ class TestCode(unittest.TestCase):
         "orchestration/web.py": {"network", "programs"},
         "providers/transport.py": {"network"},
         "releases.py": {"code", "network", "programs"},  # it starts NOVA's other versions
+        "timetable.py": {"programs"},  # it tells Windows when to start NOVA
     }
 
     def ways(self, tree):

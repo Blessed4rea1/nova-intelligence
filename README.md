@@ -404,6 +404,21 @@ It asks for the password, puts everything in the new folder, and shows the `--re
 
 The encryption is AES-256 in GCM mode, done by Windows, with a key made from your password by scrypt. NOVA keeps the key so that the schedule needs no password, encrypted for your Windows account. The date and the names of the copy and space can be seen in a file's name. Leave out `--env` to back up development, and name its folder with `--data` at `setup`.
 
+### Be told when something is wrong
+```bash
+python -m nova_intelligence.monitor check --env production
+python -m nova_intelligence.monitor try-alert
+python -m nova_intelligence.monitor schedule --env production
+```
+
+- **`check`** looks at everything a copy keeps, in both spaces, and changes nothing: whether its records were changed or damaged, the disk, the encrypted backups, wrong passwords, and the files of its release.
+- **`try-alert`** shows a Windows notification, so you know that they reach you.
+- **`schedule`** has Windows look every hour while you are signed in, or every `--minutes` you choose. `unschedule` stops it. Nothing is scheduled until you use this.
+
+You get a notification for each new problem, and one a day while it lasts: a changed or damaged record or release, less than 2 GB free, an [encrypted backup](#keep-encrypted-backups-off-this-computer) that failed or is over two days old, or 5 wrong passwords in a day. It says what is wrong, but shows none of your data, as others may see your screen. If Ollama isn't running, `check` shows it, but you get no notification.
+
+Monitoring can't tell you that it stopped itself, or that the computer is off. The dashboard's Records page shows when it last looked. Windows can also hold notifications back, for example with Focus assist.
+
 ### Check for keys
 ```bash
 python -m nova_intelligence.key_check

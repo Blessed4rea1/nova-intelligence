@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-from . import command_log, records
+from . import command_log, monitor, records
 from .cie.agent import KeywordNBAgent
 from .cie.engine import CIEInspector
 from .health import LOOK, NOTHING, OK, PROBLEM
@@ -93,6 +93,7 @@ def kept(data, space):
     ok, found = records.attempt(_backup, data, space)
     state, text = found if ok else (PROBLEM, "It can't be told: " + found)
     parts.append({"name": "Last backup", "state": state, "text": visible(text)})
+    parts += monitor.extra()
     return {"parts": parts}
 
 
