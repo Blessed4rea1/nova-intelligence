@@ -1,13 +1,12 @@
 """Whether NOVA is well: its model, its records and the disk. Only looks, and starts nothing."""
 import shutil
-import sqlite3
 import threading
 import time
 
 from . import records
 from .orchestration import LLMAgent
 from .orchestration.specialists import SPECIALISTS
-from .orchestration.tools import ToolRefused, visible
+from .orchestration.tools import visible
 from .providers import (ProviderConnectionError, ProviderError, ProviderHTTPError,
                         ProviderNotLocalError, ProviderTimeoutError)
 
@@ -74,13 +73,9 @@ def look(provider, data):
     parts = []
     with _one:
         for name, check in (("Model", _model), ("Task log", _tasks), ("Disk", _disk)):
-            try:
-                found = check(provider, data)
-            except (records.Wrong, ToolRefused, OSError, sqlite3.Error) as exc:
-                found = [(name, PROBLEM, "{}: {}".format(type(exc).__name__, exc)
-                          if not isinstance(exc, records.Wrong) else str(exc))]
-            except (KeyError, TypeError, ValueError, AttributeError):
-                found = [(name, PROBLEM, "It holds something NOVA doesn't write.")]
+            ok, found = records.attempt(check, provider, data)
+            if not ok:
+                found = [(name, PROBLEM, found)]
             parts += [{"name": n, "state": state, "text": "\n".join(map(
                 visible, text.split("\n")))} for n, state, text in found]
     return {"at": time.time(), "parts": parts}

@@ -204,7 +204,18 @@ python -m nova_intelligence --dashboard
 
 This opens a page in your browser. The first time, you choose a password of at least 12 characters at a hidden prompt. Keep the window you started it from open, and press Ctrl+C there to stop it.
 
-So far the page shows whether NOVA is well: the local model, the task log, the model's last answers, and room on the disk. It only looks. You still ask, approve and read answers with the commands above.
+| Page | What it shows |
+|---|---|
+| Health | The local model, the task log, the model's last answers, and room on the disk |
+| Activity | Every task, action, command and sign-in NOVA recorded, newest first. You can pick those you approved, those that were not done, or those meant for a cloud model |
+| Records | Whether every record passes its check, as with [`--verify`](#check-novas-records), and when the last backup was made |
+| Improvement | How the first version of each part CIE improves compares with the one in use, what was tried, and which versions were used |
+
+It only looks. You still ask, approve and read answers with the commands above, and CIE's versions change only with [its own commands](#usage).
+
+- **Records hold no message text**, so Activity can't show your requests or the answers. If a log fails its check, nothing it says is shown.
+- **Improvement asks both versions the same questions again**, which takes a few seconds the first time. They are made-up messages or fixed examples, so real use can differ. CIE's own notes on what it tried are not protected by a hash chain, as [explained below](#check-novas-records).
+- **"Last backup" is only what NOVA recorded.** It can't tell whether you still have that backup.
 
 - **Only this computer can open it**, at `http://127.0.0.1:8642/`. The name `localhost` is refused on purpose. It isn't available on your phone, but it fits a small window.
 - **If NOVA says its address is taken**, another NOVA may be showing the dashboard. If not, some other program is using the address, so don't type your password there.
