@@ -274,9 +274,31 @@ python -m nova_intelligence --env production --restore E:\backups\nova-backup-20
 ```
 
 - **A backup of testing or production goes back only to its own copy**, so private data doesn't end up in a test, nor made-up data in your real work. Backups from before 30 December 2026 don't say which copy they are from, and count as development.
-- The page and each command that uses `--env` say which copy they are. All three run the same version of NOVA for now.
+- The page and each command that uses `--env` say which copy they are.
+- Testing and production run the code of the folder you are in, until you give them a [release](#update-testing-and-production-with-releases).
 
 This guards against mistakes. It is not a wall: whoever uses your Windows account can open all three. The separate `cie`, `routing`, `quality` and `key_check` commands know nothing of the copies and use the files you name, or the current folder. ALIA has one sandbox, which all copies share.
+
+### Update testing and production with releases
+A release is a numbered copy of NOVA's code that never changes. Once production has one, your work on NOVA can't break it.
+
+```bash
+python -m nova_intelligence.releases make
+python -m nova_intelligence.releases use 0.1.0 --env testing
+python -m nova_intelligence.releases use 0.1.0 --env production
+python -m nova_intelligence.releases list
+python -m nova_intelligence.releases back --env production
+```
+
+- **`make`** copies the code that is committed in Git to `.nova\releases`, and refuses if anything is not committed. The number is `__version__` in `nova_intelligence/__init__.py`, so change that and commit it before each new release. `make` doesn't run the tests, so do that first.
+- **`use`** updates a copy in this order: it backs up all the copy's data, tries the release on a throwaway copy of that data, and only then switches. If a step fails, nothing changes. The trial starts the release, reads the notes, writes to the task log and checks every record. It doesn't use the model.
+- **Production takes only a release that testing uses or used.** A release you went `back` from in testing doesn't count.
+- **`back`** returns to the release before, after the same backup and trial, and keeps your newer notes. If the older release can't work with today's data, NOVA says so and changes nothing. Add `--restore-data` to also put back the data from just before the update. What was there since is set aside in a folder beside it, not deleted.
+- **After that, `--env production` runs that release**, not the code of the project folder you start it from. `--env testing` runs its own. NOVA checks the release's fingerprints each time. If a file is missing, changed or added, it refuses to run, and never uses other code instead.
+- **Stop that copy's dashboard first.** NOVA refuses to update a copy while its dashboard is open.
+- **If your work in the project folder breaks NOVA itself**, start from a release: go to `.nova\releases\0.1.0` in your user folder and use the same commands there.
+
+The backups are in `.nova\production\backups` and `.nova\testing\backups`, on the same drive and not encrypted. NOVA never deletes them, nor old releases. They leave out what [`--backup`](#back-up-novas-data) leaves out, the dashboard password, the log of commands and `spaces.json`, none of which an update changes. `--alia` works only from the project folder, not from a release. Like every fingerprint here, these show damage, but someone who can change both a file and its fingerprint can hide it.
 
 ### Keep personal and commercial work apart
 ```bash

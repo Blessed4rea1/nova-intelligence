@@ -56,7 +56,7 @@ class TestCopies(CopyBase):
                                ([DEBUG], {"replies": ["y"], "provider": Local(CODE)})):
                 with self.subTest(name, args=args):
                     self.assertEqual(self.in_copy(name, *args, **more), 0, self.err)
-                    self.assertTrue(self.out.startswith("Copy: {}\n".format(name)))
+                    self.assertTrue(self.out.startswith("Copy: " + name))
                     self.assertEqual([p for p in self.touched for other in others
                                       if other in p], [])
                     if args == ["--memories"]:
@@ -151,7 +151,7 @@ class TestSpacesOfACopy(CopyBase):
         space = ("--space", "commercial")
         self.assertEqual(self.nova("I like walnut", "--remember", "--env", "production", *space),
                          0, self.err)
-        self.assertTrue(self.out.startswith("Copy: production\nSpace: commercial\n"))
+        self.assertTrue(self.out.startswith("Copy: production, with no release yet\nSpace: commercial\n"))
         self.assertTrue((real / "nova" / "nova_memory.db").exists())
         self.assertFalse(self.place("production").exists())
         self.assertEqual(self.nova("--memories", *space), 0, self.err)

@@ -61,8 +61,8 @@ import argparse
 import getpass
 import sys
 
-from nova_intelligence import spaces
-from nova_intelligence.actions import ALL, NEWEST, Problem, User, run
+from nova_intelligence import releases, spaces
+from nova_intelligence.actions import ALL, NEWEST, Problem, User, printable, run
 from nova_intelligence.dashboard import server, signin
 from nova_intelligence.orchestration import ask_at_terminal
 from nova_intelligence.providers import OllamaProvider
@@ -183,6 +183,11 @@ def main(argv=None, ask=input, provider=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # an old console can't show every character
             stream.reconfigure(errors="backslashreplace")
+    try:
+        releases.hand_over(args.env, argv)
+    except (releases.ReleaseProblem, OSError) as exc:
+        Terminal(ask).problem(printable(str(exc)))
+        return 2
     return run(args, Terminal(ask), provider or OllamaProvider(args.model, temperature=0))
 
 

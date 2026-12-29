@@ -368,7 +368,7 @@ class TestCode(unittest.TestCase):
     HARMLESS = set(
         "__future__ abc argparse ast builtins codecs collections contextlib copy csv dataclasses "
         "datetime decimal difflib enum errno fcntl getpass glob hashlib hmac html.parser "
-        "http.HTTPStatus http.cookiejar ipaddress json math msvcrt nova_intelligence os pathlib queue random re "
+        "http.HTTPStatus http.cookiejar io ipaddress json math msvcrt nova_intelligence os pathlib queue random re tarfile "
         "secrets shutil sqlite3 stat statistics symtable sys tempfile threading time types typing "
         "unicodedata unittest urllib.error urllib.parse uuid".split())
     BUILT_IN = {"eval", "exec", "__import__"}
@@ -393,6 +393,7 @@ class TestCode(unittest.TestCase):
         "orchestration/task_critic.py": {"programs"},
         "orchestration/web.py": {"network", "programs"},
         "providers/transport.py": {"network"},
+        "releases.py": {"code", "network", "programs"},  # it starts NOVA's other versions
     }
 
     def ways(self, tree):

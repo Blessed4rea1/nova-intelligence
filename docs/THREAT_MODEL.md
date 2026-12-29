@@ -49,6 +49,8 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | The records are edited | A hash chain with its end stored outside the database. `--verify` checks all of them. Notes, reviewed programs and CIE's measurements have no such chain | `test_task_log`, `test_cie_integrity`, `test_records` |
 | The records are lost or damaged | `--backup` makes a copy and proves it can be restored. `--restore` refuses a damaged one and never overwrites anything | `test_backup` |
 | Trying something out changes or shows your real data | Development, testing and production each have their own data, password, records and spaces. A command that names a folder of another copy is refused before anything is opened, and links are followed first. A backup of testing or production goes back only to its own copy | `test_copies` |
+| Work on NOVA, or a bad update, breaks production or its data | Production runs a numbered release, never the project's code, and only one that testing used. An update makes a backup and tries the release on a throwaway copy first. `back` returns to the release before, with the data from before if needed | `test_releases` |
+| A release is changed or damaged | Every file is checked against its fingerprint each time it starts. If one differs, NOVA refuses to run. Someone who can change both can hide it | `test_releases` |
 | Personal and commercial work mix | Once you list the two spaces, `--space` uses one alone, and commands without it use neither. Backups stay in their space | `test_spaces` |
 | CIE makes NOVA worse or less safe | Guardian, Critic and a single-use token | `test_cie*` |
 | NOVA talks to ALIA without a login | ALIA refuses it, and NOVA can't send ALIA memory commands | `alia.live_test`, `test_alia_session` |
