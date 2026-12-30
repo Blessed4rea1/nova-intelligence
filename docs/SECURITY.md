@@ -56,7 +56,7 @@ CIE is the only part that changes anything without asking. It can change a few n
 
 1. Work on a branch, never on `main`.
 2. Run the tests. GitHub runs them again, on a clean computer, for each pull request.
-3. Merge only if both pass. GitHub's free plan doesn't enforce this on a private repository, so it is a rule to keep and not a lock.
+3. Merge only if both pass. GitHub can enforce this on a private repository with its Pro plan, which is free for students. That isn't switched on yet, so it is a rule to keep and not a lock.
 4. A new agent, workflow, tool, command or way to act needs a row in the attack tests. A missing row fails them.
 5. A new version reaches production only as a [release](DEPLOYMENT.md#update-testing-and-production-with-releases) that testing has used, after a backup and a trial.
 
