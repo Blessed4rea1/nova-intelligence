@@ -47,7 +47,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 | Monitoring | `monitor.py`, `timetable.py` | `test_monitor`, `test_offsite` |
 | Keys | `key_check.py` | `test_key_check` |
 | Azure demo | none: its scripts are in `deploy/azure` | `test_azure` |
-| This list | none | `test_map` |
+| This list and the other documents | none | `test_map`, `test_documents` |
 
 ## What they don't show
 

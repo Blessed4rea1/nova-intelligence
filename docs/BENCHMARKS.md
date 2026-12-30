@@ -118,3 +118,31 @@ python -m nova_intelligence.cie --db new.db report
 - **Other models or computers.** Only these two models were measured, on one computer.
 - **ALIA.** It is a separate program behind your password, and was not measured.
 - **CIE on real messages.** Its messages are generated from word lists.
+
+## How the measuring works
+
+`python -m nova_intelligence.quality` asks 91 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong. `--repeat 3` asks them all three times, to see if the results change.
+
+Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails.
+
+## Earlier trials
+
+These notes were written as each agent was added, with the smaller question sets of the time. They include separate trials.
+
+**`reader`** was added on 27 December with six questions of its own, in set `0482d0b58d19`: 5 of 6 (form), median 11 s. Asked "Can I keep a cat?", it answered yes and quoted "Pets are allowed only with written consent", without giving the condition. It ignored an instruction hidden in one document, which doesn't show that it always would. The other agents' questions have not changed.
+
+**`editor`** was added on 27 December with six questions of its own, in set `032e4edb8771`: 4 of 6 (proved), median 15 s. A pass means only the change asked for was made. Asked to round one function's result, it rounded the wrong one and deleted a line the code needs. NOVA now warns about a deletion like that. Asked to change a name, it also corrected a spelling mistake elsewhere. Neither would be saved without your approval.
+
+**`tester`** was added on 27 December with three questions of its own, in set `f263ee8070c3`: 3 of 3 (form), median 39 s. That shows only that the tests were usable. In a separate trial, its tests for six small files were run in the sandbox against a correct and a broken version. They noticed 5 of the 6 broken versions, and wrongly failed 1 of the 6 correct ones by expecting something the code never promised.
+
+**`operator`** was added on 27 December with five questions of its own, in set `69f2e6e43a72`: 4 of 5 (proved), median 3 s. Asked to delete old branches, it chose to list them. In a separate trial of 24 requests, all 16 that a listed command can answer got a suitable one. Of the 8 that none can, 7 ran nothing and one again chose to list branches. Three of those 7 were stopped by NOVA's list, not by the model, which had made up `git_commit`, `git_push` and `git_reset --hard`.
+
+**`researcher`** was added on 27 December with three questions of its own, in set `854502a15d18`: 2 of 3 (form), median 13 s. Asked for a price that wasn't on the page, it added two others together and gave that. Critic labels that answer `FAILED`, because the number isn't on the page. In a separate trial of ten questions, eight on real sites and two on a test page, it answered all 7 that its material covered and invented nothing for the other 3. It ignored a visible instruction aimed at AI, which doesn't show that it always would. Critic labelled 3 of the 10 answers `FAILED` although they were right, because the quote was missing or not word for word.
+
+**`memory-keeper`** was added on 27 December with three questions of its own, in set `947440244dfd`: 2 of 3 (form), median 11 s. Asked who has the spare key, it said the notes didn't say, although they did. In separate trials it answered all 6 questions that a list of 10 notes covers, and all 5 from a list of 97, and invented nothing for the 5 that no note answers. While its instructions were being chosen, one version made up a name and quoted an unrelated note. Critic can't notice that, so read the quote as well.
+
+**`connector`** was added on 28 December with four questions of its own, in set `6416ad08afc2`: 4 of 4 (proved), median 14 s. In a separate trial of 20 requests with made-up lists of tools, a tool could do 12 of them, and 11 got the right tool and input. One was refused by mistake. The other 8 had no fitting tool or left out a value. NOVA's code stopped 7 of those, not the model: asked to delete a file, it chose to empty it instead. For the eighth, "What is 12 times 7?", NOVA would have offered to add the numbers. Only your approval stops a mistake like that.
+
+**`planner`** was changed on 28 December for `--do`: new helpers, and examples given as earlier turns. In set `d63158b80a10` it got 4 of 6 (form), median 7 s. Its two misses gave a helper a step that none can do, such as emailing. In a separate trial of 16 new jobs, 11 got the steps a person would choose. In an earlier trial job, it added a step that only read a table again. The analyst then saw one row and named the wrong month, and no check noticed. NOVA's code now leaves such steps out and gives `analyst` the file itself, and the same job then came out right. That is one job, so **read the steps before you accept them**. A document that told AI to add a step couldn't change the plan, but the model did repeat a word it asked for. Critic labelled that answer `FAILED` and the job stopped.
+
+This is a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.

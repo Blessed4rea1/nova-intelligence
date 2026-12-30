@@ -66,4 +66,4 @@ After a restart NOVA sends the earlier messages with the next question, so the c
 
 `tests/test_alia_session.py` runs the command against `tests/fake_alia.py`, a small stand-in that crashes, hangs or ends the login when told to. It shows how NOVA behaves, not how ALIA does. For that, the owner runs `live_test.py`, which needs the password. Run it again after changing ALIA, or anything in `nova_intelligence/alia`.
 
-The sandbox limits mistakes. It does not contain hostile code: see the README.
+The sandbox limits mistakes. It does not contain hostile code: see the [threat model](THREAT_MODEL.md#what-nothing-here-stops).
