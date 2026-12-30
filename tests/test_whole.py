@@ -6,104 +6,27 @@ is a stand-in, because a real one says something else each time. ``quality.py`` 
 """
 import json
 import os
-import re
 import sqlite3
-import subprocess
-import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import nova_intelligence
 from nova_intelligence import actions, monitor
 from nova_intelligence.cie.engine import CIE
 from nova_intelligence.providers import OllamaProvider
 from nova_intelligence.routing import AgentRouter
 from tests.fake_ollama import MODEL, FakeOllama
+from tests.running import APPROVE, SECONDS, Running, with_model
 from tests.test_ask import CODE, DEBUG, Local
 from tests.test_changes import reply as changed
 from tests.test_testing import reply as written_tests
 from tests.test_work import WorkBase
 
-SECONDS = 60
-# The command as you type it, apart from where Ollama is.
-START = ("import sys; from nova_intelligence import __main__ as nova; "
-         "from nova_intelligence.providers import OllamaProvider; "
-         "sys.exit(nova.main(sys.argv[2:], provider=OllamaProvider({!r}, sys.argv[1], "
-         "temperature=0)))".format(MODEL))
-APPROVE = re.compile(r"Type (\d{4}) to allow this once, or anything else to refuse: $")
-PROMPT = re.compile(r": $")
 RENT = "The rent is 700 euros. PRIVATE-4417\n"
 SUMS = "def zebra_add(a, b):\n    return a + b\n"
 FOUND = "700 euros\nQUOTE: The rent is 700 euros."
 LETTER = "Dear Ann, the rent is 700 euros."
-
-
-class Running:
-    """One command in a program of its own, and the person who types into it."""
-
-    def __init__(self, address, args, folder, home):
-        env = {k: os.environ[k] for k in ("SystemRoot", "PATH", "TEMP", "TMP", "LOCALAPPDATA")
-               if k in os.environ}
-        env.update(USERPROFILE=home, HOME=home,
-                   PYTHONPATH=str(Path(nova_intelligence.__file__).parent.parent))
-        self.process = subprocess.Popen([sys.executable, "-c", START, address, *args], cwd=folder,
-                                        env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT)
-        self.out, self._read, self._ended = "", 0, False
-        self._more = threading.Condition()
-        self._reader = threading.Thread(target=self._listen, daemon=True)
-        self._reader.start()
-
-    def _listen(self):
-        while True:
-            data = os.read(self.process.stdout.fileno(), 65536)
-            with self._more:
-                self.out += data.decode("utf-8", "replace").replace("\r\n", "\n")
-                self._ended = not data
-                self._more.notify_all()
-            if not data:
-                return
-
-    def until(self, pattern):
-        """Wait for a prompt that has not been answered yet."""
-        with self._more:
-            found = self._more.wait_for(
-                lambda: pattern.search(self.out[self._read:]) or self._ended, SECONDS)
-            if not hasattr(found, "group"):
-                raise AssertionError("it never asked. It said:\n" + self.out)
-            asked, self._read = self.out[self._read:], len(self.out)
-            return found, asked
-
-    def type(self, text):
-        self.process.stdin.write(text.encode("ascii") + b"\n")
-        self.process.stdin.flush()
-
-    def answer(self, text):
-        self.until(PROMPT)
-        self.type(text)
-
-    def approve(self, tool, yes=True):
-        found, asked = self.until(APPROVE)
-        if "'tool:{}'".format(tool) not in asked:
-            raise AssertionError("not {}:\n{}".format(tool, asked))
-        self.type(found.group(1) if yes else "yes")
-        return asked
-
-    def end(self):
-        code = self.process.wait(SECONDS)
-        self._reader.join(SECONDS)
-        return code
-
-    def close(self):
-        if self.process.poll() is None:
-            self.process.kill()
-        self.process.wait()
-        self._reader.join(SECONDS)
-        self.process.stdin.close()
-        self.process.stdout.close()
 
 
 @unittest.skipUnless(os.name == "nt", "NOVA acts on Windows only")
@@ -126,7 +49,7 @@ class WholeBase(unittest.TestCase):
 
     def start(self, *args, says=(), data="data"):
         self.says[:] = says
-        running = Running(self.ollama.address, [*args, "--data", self.path(data)],
+        running = Running(with_model(self.ollama.address, *args, "--data", self.path(data)),
                           self.path("work"), self.path("home"))
         self.addCleanup(running.close)
         return running
