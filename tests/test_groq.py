@@ -292,7 +292,7 @@ class TestMeasuring(Base):
         code, out = self.run_quality("--agent", "planner")
         self.assertEqual((code, self.post.call_count, self.sleep.call_count), (0, 6, 5))
         self.assertIn("model openai/gpt-oss-120b", out)
-        self.assertIn("planner   form     3 of 6", out)
+        self.assertRegex(out, r"planner +form +3 of 6 ")
         checks, did = records.verify(os.path.dirname(self.path))
         self.assertTrue(all(ok for _, ok, _ in checks), checks)
         self.assertEqual([(r["name"], r["cloud"], r["result"]) for r in did],

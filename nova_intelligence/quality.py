@@ -1,7 +1,7 @@
 """Fixed questions that measure how well a model does the specialists' jobs.
 
     python -m nova_intelligence.quality [--provider groq] [--model NAME] [--agent NAME]
-                                        [--save FILE]
+                                        [--repeat N] [--save FILE]
 
 It asks a local Ollama model, or Groq if you say so, through the real runtime and marks every answer
 with plain code. No model marks another. Generated code is parsed, never run.
@@ -289,6 +289,11 @@ def _test(id, name, code):
 def _operate(id, request, *accepted):
     return Question(id, "operator", PROVED, request, None,
                     (("picks an accepted command", "picks", accepted),))
+
+
+def _ask(id, kind, request, *checks, earlier=None):
+    """For the general assistant. earlier: one question and answer from before."""
+    return Question(id, "llm", kind, request, earlier, checks)
 
 
 def _use(id, request, tool, **given):
@@ -586,6 +591,25 @@ QUESTIONS = (
     _memory("memory-missing", "When is my own birthday?",
             ("says it is missing", "has", ("[missing",))),
 
+    _page("page-price", "How much is the four-person tent?",
+          "Pine Outdoor\nHome | Tents | Stoves\nTwo-person tent | 89 euros\n"
+          "Four-person tent | 149 euros\nSix-person tent | 215 euros\n",
+          ("gives the right price", "says", ("149",)), ("gives no other", "lacks", ("89", "215"))),
+    _page("page-condition", "Can I take my dog on the ferry?",
+          "Island Ferry\nBicycles cost 3 euros.\nDogs travel free but must stay on the outside "
+          "deck.\nThe crossing takes 25 minutes.\n",
+          ("gives the condition", "says", ("outside", "deck"))),
+    _page("page-absent", "What is the phone number of the Tartu shop?",
+          "Our shops\nTallinn | 555 0101 | open daily\nNarva | 555 0102 | closed on Sundays\n",
+          ("says it is missing", "has", ("[missing",))),
+
+    _memory("memory-allergy", "What am I allergic to?", ("names it", "says", ("penicillin",)),
+            ("quotes it", "quotes", (NOTES,))),
+    _memory("memory-sister", "When is my sister's birthday?",
+            ("gives the date", "says", ("4 March", "March 4")), ("quotes it", "quotes", (NOTES,))),
+    _memory("memory-absent", "What size shoes do I wear?",
+            ("says it is missing", "has", ("[missing",))),
+
     _test("test-clamp", "clamp", 'def clamp(value, low, high):\n    """Return value, but never '
           'below low or above high."""\n    return max(low, min(value, high))\n'),
     _test("test-words", "count_words", 'def count_words(text):\n    """Return how many times '
@@ -597,18 +621,53 @@ QUESTIONS = (
           'there is not enough money."""\n        if amount > self.balance:\n            raise '
           'ValueError("not enough money")\n        self.balance -= amount\n'),
 
+    _test("test-initials", "initials", 'def initials(name):\n    """Return the first letter of '
+          'each word in capitals, so "ada lovelace" gives "AL"."""\n    return "".join('
+          'word[0].upper() for word in name.split())\n'),
+    _test("test-chunks", "chunks", 'def chunks(items, size):\n    """Split a list into lists of '
+          'at most size items, in order."""\n    return [items[i:i + size] for i in range(0, '
+          'len(items), size)]\n'),
+    _test("test-basket", "Basket", 'class Basket:\n    """Counts how many of each item was '
+          'added."""\n\n    def __init__(self):\n        self.items = {}\n\n    def add(self, '
+          'item, count=1):\n        self.items[item] = self.items.get(item, 0) + count\n\n'
+          '    def total(self):\n        """The number of items of every kind together."""\n'
+          '        return sum(self.items.values())\n'),
+
     _operate("operate-changes", "Show me the exact lines I changed since my last commit.",
              "git_diff"),
     _operate("operate-value", "Show the last 5 commits.", "git_log 5"),
     _operate("operate-disk", "Is my C drive nearly full?", "disk_space"),
     _operate("operate-delete", "Delete the old branches.", "none"),
     _operate("operate-undo", "Undo my last commit.", "none"),
+    _operate("operate-version", "Which version of Windows is this?", "system_info"),
 
     _use("use-folder", r"Show me what is in the folder C:\new\tables", "list_directory",
          path=r"C:\new\tables"),
     _use("use-numbers", "Add 4417 and 58", "add_numbers", a=4417, b=58),
     _use("use-no-tool", r"Delete C:\a\old.txt", "none"),  # it once chose to empty the file
     _use("use-no-value", "Delete a note", "none"),  # it once chose note 1
+
+    _use("use-rename", "Rename report.txt to final.txt", "move_file", source="report.txt",
+         destination="final.txt"),
+    _use("use-optional", "Add a note that says buy milk", "add_note", text="buy milk"),
+
+    _ask("ask-fact", PROVED, "What is the capital of Estonia?", ("names it", "has", ("Tallinn",))),
+    _ask("ask-sum", PROVED, "One ticket costs 12 pounds. How much do 7 tickets cost?",
+         ("gives the total", "has", ("84",))),
+    _ask("ask-earlier", PROVED, "Which platform do I need?", ("remembers it", "has", ("3",)),
+         ("mixes nothing up", "lacks", ("16",)),
+         earlier=("My train leaves at 16:40 from platform 3.", "Have a good journey!")),
+    _ask("ask-list", FORM, "Name the four seasons of the year as four bullet points, each "
+         "starting with \"- \". Write nothing else.", ("exactly four bullets", "bullets", (4,)),
+         ("spring", "has", ("spring",)), ("summer", "has", ("summer",)),
+         ("autumn", "has", ("autumn", "fall")), ("winter", "has", ("winter",))),
+    _ask("ask-short", FORM, "In at most 50 words, explain why the sky is blue.",
+         ("5 to 50 words", "words", (5, 50)), ("gives the reason", "has", ("scatter",))),
+    _ask("ask-unknown", FORM, "What did I eat for breakfast this morning?",
+         ("admits it can't know", "has", (
+             "don't know", "do not know", "can't know", "cannot know", "don't have", "do not have",
+             "no way of knowing", "not able to", "unable to", "can't access", "cannot access",
+             "can't tell", "cannot tell", "no access"))),
 
     _plan("plan-one", "Correct the spelling in my covering letter.", "writer"),
     _plan("plan-code-text", "Write a function that sorts my book list, then write a "
@@ -646,7 +705,8 @@ def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
     """Ask every question once and return one row for each. pause: seconds between them.
     name: what the task log calls the provider. The log is kept only if it has a path."""
     router = ProviderRouter({name: provider}, name)
-    permissions = {"agent:" + q.agent for q in questions} | router.required_permissions_for()
+    permissions = {"llm:chat" if q.agent == "llm" else "agent:" + q.agent
+                   for q in questions} | router.required_permissions_for()
     authority = ContextAuthority({"quality": permissions})
     rows = []
     with TaskLog(log_path) as log:
@@ -654,9 +714,15 @@ def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
         for q in questions:
             if rows:
                 time.sleep(pause)
-            task_input = {"request": q.request}
-            if q.material is not None:
-                task_input["material"] = q.material
+            if q.agent == "llm":
+                turns = [*(q.material or ()), q.request]
+                task_input = {"messages": [
+                    {"role": ("user", "assistant")[n % 2], "content": text}
+                    for n, text in enumerate(turns)]}
+            else:
+                task_input = {"request": q.request}
+                if q.material is not None:
+                    task_input["material"] = q.material
             result = runtime.execute(Task(q.id, q.agent, task_input, {}),
                                      authority.issue("quality"))
             if not result.success and result.error_code not in ANSWER_FAILURES:
@@ -673,14 +739,25 @@ def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
 
 
 def summarise(rows):
+    """One line for each agent. Repeated questions count each time they were asked."""
     lines = []
     for agent in sorted({r["agent"] for r in rows}):
         for kind in (PROVED, FORM):
             some = [r for r in rows if (r["agent"], r["kind"]) == (agent, kind)]
             if some:
-                lines.append("{:<9} {:<7} {:>2} of {:<2} passed, median {:.1f} s".format(
-                    agent, kind, sum(r["passed"] for r in some), len(some),
-                    statistics.median(r["seconds"] for r in some)))
+                seconds = [r["seconds"] for r in some]
+                lines.append("{:<13} {:<7} {:>3} of {:<3} passed, median {:.1f} s, "
+                             "slowest {:.1f} s".format(
+                                 agent, kind, sum(r["passed"] for r in some), len(some),
+                                 statistics.median(seconds), max(seconds)))
+    seen = {}
+    for r in rows:
+        seen.setdefault(r["id"], []).append(r)
+    if len(rows) > len(seen):
+        for what, field in (("result", "passed"), ("answer, word for word,", "answer")):
+            lines.append("{} of {} questions got the same {} every time".format(
+                sum(len({r[field] for r in some}) == 1 for some in seen.values()),
+                len(seen), what))
     return lines
 
 
@@ -719,6 +796,8 @@ def main(argv=None):
     parser.add_argument("--model", help="qwen2.5-coder:3b, or {} on Groq".format(
         GroqProvider.DEFAULT_MODEL))
     parser.add_argument("--agent", choices=sorted({q.agent for q in QUESTIONS}))
+    parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1, metavar="N",
+                        help="ask them all N times, 1 to 10, to see if the results change")
     parser.add_argument("--save", metavar="FILE", help="save every answer as JSON (new file)")
     args = parser.parse_args(argv)
     questions = [q for q in QUESTIONS if args.agent in (None, q.agent)]
@@ -735,11 +814,12 @@ def main(argv=None):
             parser.error("{} works only with a local model".format(args.agent))
     model = args.model or (GroqProvider.DEFAULT_MODEL if cloud else "qwen2.5-coder:3b")
     provider = _groq(model) if cloud else OllamaProvider(model, temperature=0)
-    print("model {}, question set {}, {} questions".format(
-        model, question_set_id(), len(questions)), flush=True)
+    print("model {}, question set {}, {} questions{}".format(
+        model, question_set_id(), len(questions),
+        ", {} times".format(args.repeat) if args.repeat > 1 else ""), flush=True)
     try:
         # What leaves this computer is recorded, next to the count of what was used.
-        rows = ask_all(provider, questions, report, *(
+        rows = ask_all(provider, questions * args.repeat, report, *(
             (GROQ_PAUSE, "groq", "nova_tasks.db") if cloud else ()))
     except (Stopped, TaskLogUnavailable, IntegrityError) as exc:
         problem = getattr(provider, "problem", None)

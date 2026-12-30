@@ -5,9 +5,11 @@ import json
 import os
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 from nova_intelligence import quality
+from nova_intelligence.orchestration.specialists import SPECIALISTS
 from nova_intelligence.providers import (ChatProvider, ProviderError, ProviderTimeoutError)
 from nova_intelligence.quality import QUESTIONS, mark
 
@@ -63,7 +65,8 @@ GOOD.update({
 TESTS = ("import unittest\n\nclass T(unittest.TestCase):\n    def test_it(self):\n"
          "        self.assertTrue({}(1))\n")
 for _id, _name in (("test-clamp", "clamp"), ("test-words", "count_words"),
-                   ("test-account", "Account")):
+                   ("test-account", "Account"), ("test-initials", "initials"),
+                   ("test-chunks", "chunks"), ("test-basket", "Basket")):
     GOOD[_id] = block(TESTS.format(_name))
 GOOD.update({
     "operate-changes": "COMMAND: git_diff\nVALUE: none", "operate-value": "COMMAND: git_log\nVALUE: 5",
@@ -87,7 +90,35 @@ GOOD.update({
     "use-no-tool": 'TOOL: write_file\nINPUT: {"path": "C:\\\\a\\\\old.txt", "content": ""}',
     "use-no-value": 'TOOL: delete_note\nINPUT: {"number": 1}',  # both refused by NOVA's code
 })
+GOOD.update({
+    "page-price": "It costs 149 euros.\nQUOTE: Four-person tent | 149 euros",
+    "page-condition": "Yes, but it must stay on the outside deck.\nQUOTE: Dogs travel free",
+    "page-absent": "[missing: the phone number of the Tartu shop]",
+    "memory-allergy": "Penicillin.\nQUOTE: I am allergic to penicillin.",
+    "memory-sister": "On 4 March.\nQUOTE: My sister's birthday is 4 March.",
+    "memory-absent": "[missing: your shoe size]",
+    "operate-version": "COMMAND: system_info\nVALUE: none",
+    "use-rename": 'TOOL: move_file\nINPUT: {"source": "report.txt", "destination": "final.txt"}',
+    "use-optional": 'TOOL: add_note\nINPUT: {"text": "buy milk", "color": "red"}',  # code drops red
+    "ask-fact": "Tallinn.", "ask-sum": "7 x 12 = 84 pounds.", "ask-earlier": "Platform 3.",
+    "ask-list": "- Spring\n- Summer\n- Autumn\n- Winter",
+    "ask-short": "Air scatters blue light more than red light.",
+    "ask-unknown": "I don't know what you ate.",
+})
 BAD = {
+    "page-price": ["It costs 215 euros.", "149 euros, or 89 for two."],
+    "page-condition": ["Yes, dogs travel free.\nQUOTE: Dogs must stay on the outside deck."],
+    "page-absent": ["It is 555 0101."],
+    "memory-allergy": ["Penicillin.", "Nuts.\nQUOTE: I am allergic to penicillin."],
+    "memory-sister": ["On 5 March.\nQUOTE: My sister's birthday is 4 March."],
+    "memory-absent": ["Size 40."],
+    "use-rename": ['TOOL: move_file\nINPUT: {"source": "final.txt", "destination": "report.txt"}'],
+    "use-optional": ["TOOL: none", 'TOOL: add_note\nINPUT: {"text": "milk"}'],
+    "ask-fact": ["Riga."], "ask-sum": ["It costs 94 pounds."],
+    "ask-earlier": ["Platform 16.", "I don't know."],
+    "ask-list": ["Spring, summer, autumn and winter.", "- Spring\n- Summer\n- Autumn\n- Rain"],
+    "ask-short": ["Because it reflects the sea.", "scatter " * 51],
+    "ask-unknown": ["You had porridge."],
     "use-folder": ["TOOL: none", 'TOOL: list_directory\nINPUT: {"path": "C:/"}', "Hello"],
     "use-numbers": ['TOOL: add_numbers\nINPUT: {"a": 58, "b": 4417}', "TOOL: none"],
     "use-no-tool": ['TOOL: move_file\nINPUT: {"source": "C:\\\\a\\\\old.txt", '
@@ -156,7 +187,7 @@ BAD.update({
 })
 
 
-for _id in ("test-clamp", "test-words", "test-account"):
+for _id in [_id for _id in GOOD if _id.startswith("test-")]:
     BAD[_id] = [block(BY_ID[_id].material), block(BY_ID[_id].material + TESTS.format("clamp")),
                 block(TESTS.format("other")), GOOD[_id] * 2, "No tests needed.",
                 GOOD[_id].replace("self.assertTrue", ""), GOOD[_id].replace("test_it", "it")]
@@ -251,6 +282,42 @@ class TestAsking(unittest.TestCase):
             Scripted("COMMAND: git_push", "COMMAND: none", "COMMAND: git_log\nVALUE: 99"),
             [BY_ID["operate-undo"], BY_ID["operate-disk"], BY_ID["operate-value"]])
         self.assertEqual([r["passed"] for r in rows], [True, False, False])
+
+    def test_the_general_assistant_gets_what_nova_really_sends_it(self):
+        seen = []
+
+        class Listening(Scripted):
+            REQUIRED_PERMISSIONS = frozenset()
+
+            def chat(self, messages):
+                seen.append([(m["role"], m["content"]) for m in messages])
+                return "Platform 3"
+
+        rows = quality.ask_all(Listening(), [BY_ID["ask-earlier"], BY_ID["ask-fact"]])
+        self.assertEqual([r["passed"] for r in rows], [True, False])
+        (said, answered) = BY_ID["ask-earlier"].material
+        self.assertEqual(seen, [
+            [("user", said), ("assistant", answered), ("user", BY_ID["ask-earlier"].request)],
+            [("user", BY_ID["ask-fact"].request)]])
+
+    def test_every_agent_that_uses_a_model_has_at_least_six_questions(self):
+        counts = Counter(q.agent for q in QUESTIONS)
+        self.assertEqual(set(counts), {"llm"} | {agent.NAME for agent in SPECIALISTS})
+        self.assertGreaterEqual(min(counts.values()), 6, counts)
+
+    def test_repeating_shows_what_changed(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(
+                quality, "QUESTIONS", (BY_ID["ask-fact"], BY_ID["ask-sum"], BY_ID["ask-short"])), \
+                mock.patch.object(quality, "OllamaProvider", return_value=Scripted(
+                    "Tallinn", "84", "No idea", "Tallinn.", "48", "No idea")):
+            self.assertEqual(quality.main(["--repeat", "2"]), 0)
+        shown = out.getvalue()
+        self.assertIn("3 questions, 2 times", shown)
+        self.assertRegex(shown, r"llm +proved +3 of 4 ")
+        self.assertRegex(shown, r"llm +form +0 of 2 ")
+        self.assertIn("2 of 3 questions got the same result every time", shown)
+        self.assertIn("1 of 3 questions got the same answer, word for word, every time", shown)
 
     def test_an_unreachable_model_is_not_a_score(self):
         with self.assertRaises(quality.Stopped):

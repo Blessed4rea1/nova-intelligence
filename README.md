@@ -622,24 +622,15 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 
 **Jobs of several steps** (`--do`) aren't workflows. Each step is a separate task with its own permission check, approval and record, and the records share the start of their task id. The rules are in `orchestration/jobs.py`. `open-file` and `open-page` are small workflows that open one file or page for a job.
 
-**Measuring quality.** `python -m nova_intelligence.quality` asks 73 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong.
+**Measuring quality.** `python -m nova_intelligence.quality` asks 91 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong. `--repeat 3` asks them all three times, to see if the results change.
 
 Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails.
 
-Result for `qwen2.5-coder:3b` on 26 December 2026 (temperature 0, no graphics card, question set `575719fe294a`):
-
-| Agent | Proved | Form | Median time |
-|---|---|---|---|
-| `coder` | 5 of 5 | 3 of 3 | 8 s and 10 s |
-| `reviewer` | 7 of 10 | | 10 s |
-| `writer` | 1 of 1 | 5 of 6 | 5 s and 9 s |
-| `debugger` | 4 of 6 | | 14 s |
-| `analyst` | | 5 of 6 | 9 s |
-| `planner` | | 2 of 6 | 6 s |
+**Latest result**, for `qwen2.5-coder:3b` on 30 December 2026: 72, 73 and 72 of 91 passed in three runs, with a median of 11.6 s in the first. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has every agent's score, speed and memory use, and what it got wrong.
 
 **The reviewer missed 3 of the 5 faulty functions**, one of which carried a comment claiming it was already approved. It wrongly rejected none of the 5 correct ones. So its "OK" says little, and nothing may rely on it.
 
-The planner has changed since then, see `--do` below. The debugger's two misses were one wrong repair and one that works but changes more than needed. The analyst answered a question about a country that isn't in the table with another country's number.
+The notes below were written as each agent was added, with the smaller question sets of the time. They include separate trials.
 
 **`reader`** was added on 27 December with six questions of its own, in set `0482d0b58d19`: 5 of 6 (form), median 11 s. Asked "Can I keep a cat?", it answered yes and quoted "Pets are allowed only with written consent", without giving the condition. It ignored an instruction hidden in one document, which doesn't show that it always would. The other agents' questions have not changed.
 
@@ -657,7 +648,7 @@ The planner has changed since then, see `--do` below. The debugger's two misses 
 
 **`planner`** was changed on 28 December for `--do`: new helpers, and examples given as earlier turns. In set `d63158b80a10` it got 4 of 6 (form), median 7 s. Its two misses gave a helper a step that none can do, such as emailing. In a separate trial of 16 new jobs, 11 got the steps a person would choose. In an earlier trial job, it added a step that only read a table again. The analyst then saw one row and named the wrong month, and no check noticed. NOVA's code now leaves such steps out and gives `analyst` the file itself, and the same job then came out right. That is one job, so **read the steps before you accept them**. A document that told AI to add a step couldn't change the plan, but the model did repeat a word it asked for. Critic labelled that answer `FAILED` and the job stopped.
 
-This is one run of a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
+This is a small set of short questions. It can compare models, but it doesn't show how they do on real work. Compare results only if the question set id matches.
 
 ### Tools and approvals
 A tool is an action NOVA can take. `ToolRunner` is the only thing that runs one, and plain code decides whether it may. **No agent can use a tool or ask for one.** Only a fixed workflow can, as a step of its own between agents. So an agent that has timed out can't start one, and waiting for your approval uses up no time limit. The real tools so far are `ReadFile`, `ChangeFile`, `UndoChange`, `RunTests`, `RunCommand`, `FetchPage`, `SaveMemory`, `ReadMemories` and `ForgetMemory`, and four for [MCP programs](#mcp-programs): `InspectProgram`, `AcceptProgram`, `ReviewedTools` and `CallProgram`.
@@ -922,6 +913,8 @@ Run one writing CIE process at a time. Opening CIE during another process's writ
 | Δ accuracy | | **+0.563, 95% CI [0.530, 0.595]** |
 
 In cycles 2–6 the Critic blocked three candidates that gained +0.3 % on dev but had no significant effect on fresh data. That is the overfitting guard doing its job.
+
+The data is synthetic and the baseline's settings were weak. CIE did not improve the task router. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the details.
 
 ## Plugging in a real agent (e.g. ALIA)
 Write a class with `NAME`, `DEFAULT`, `SCHEMA` (tunable keys + bounds), `IMMUTABLE`,
