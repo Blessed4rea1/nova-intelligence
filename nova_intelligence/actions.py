@@ -955,7 +955,9 @@ def handle(args, user, provider):
         user.say("Running {}...".format(agent))
         result = run_task(runtime, authority, task, user)
         if agent == "llm" and result.success:
-            user.answered(task.input["messages"][-1]["content"], result.output["response"])
+            # Only what was shown: the next question sends it to the model again.
+            user.answered(task.input["messages"][-1]["content"],
+                          printable(result.output["response"]))
         return present(result, user)
 
 

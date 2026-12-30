@@ -1,7 +1,11 @@
 """The scorer accepts right answers, rejects wrong ones and never runs code."""
 import contextlib
 import io
+import json
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 from nova_intelligence import quality
 from nova_intelligence.providers import (ChatProvider, ProviderError, ProviderTimeoutError)
@@ -253,11 +257,27 @@ class TestAsking(unittest.TestCase):
             quality.ask_all(Scripted(ProviderError("down")), QUESTIONS[:1])
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            from unittest import mock
             with mock.patch.object(quality, "OllamaProvider",
                                    return_value=Scripted(ProviderError("down"))):
                 self.assertEqual(quality.main([]), 2)
         self.assertIn("not a result", out.getvalue())
+
+    def test_saving_the_answers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "saved.json")
+            count = sum(q.agent == "writer" for q in QUESTIONS)
+            for want in (0, FileExistsError):  # it never replaces an earlier result
+                with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(
+                        quality, "OllamaProvider", return_value=Scripted(*["caf\u00e9"] * count)):
+                    if want == 0:
+                        self.assertEqual(quality.main(["--agent", "writer", "--save", path]), 0)
+                    else:
+                        self.assertRaises(want, quality.main,
+                                          ["--agent", "writer", "--save", path])
+                with open(path, encoding="utf-8") as file:
+                    saved = json.load(file)
+                self.assertEqual((len(saved["rows"]), saved["question_set"]),
+                                 (count, quality.question_set_id()))
 
 
 if __name__ == "__main__":

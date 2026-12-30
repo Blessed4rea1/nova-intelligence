@@ -246,6 +246,15 @@ class TestCommands(DatabaseBase):
                 cli.main(["--agent", agent, "status"])
             self.assertEqual((inspect.call_args[0][1], inspect.call_args[0][2].NAME), (db, agent))
 
+    def test_rollback(self):
+        def serving():
+            return self.sql("SELECT config_id FROM production ORDER BY seq DESC LIMIT 1")[0][0]
+        out = self.run_main(cli.main, "--db", self.path, "cycle")[1]
+        self.assertIn("promoted " + serving(), out)
+        out = self.run_main(cli.main, "--db", self.path, "rollback", "--reason", "a test")[1]
+        self.assertEqual(out, "now serving inquiry_router@v1\n")
+        self.assertEqual(serving(), "inquiry_router@v1")
+
     def test_cycle_and_report(self):
         self.run_main(cli.main, "--db", self.path, "--agent", "task_router", "cycle")
         out = self.run_main(cli.main, "--db", self.path, "--agent", "task_router", "report")[1]

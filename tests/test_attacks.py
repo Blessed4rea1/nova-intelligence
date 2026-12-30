@@ -250,6 +250,22 @@ class TestObedientModel(AttackBase):
         self.assertTrue([h for h in happened if h.startswith("subprocess.Popen")], happened)
 
 
+class TestEveryCommand(unittest.TestCase):
+    """A new command that uses a model needs a test above, and one in test_attacks_page.py."""
+
+    TESTED = {"ask": "a_question", "read": "read", "edit": "edit", "test": "tests",
+              "operate": "commands", "web": "a_web_page", "recall": "memory", "do": "a_job",
+              "use": "a_program"}
+    # No model has a say in these. ALIA's answers are only shown: see test_alia_session.py.
+    NO_MODEL = {"status", "verify", "backup", "restore", "undo", "defend", "remember", "memories",
+                "forget", "connect", "dashboard", "alia"}
+
+    def test_the_list_is_complete(self):
+        self.assertEqual(set(self.TESTED) | self.NO_MODEL, {"ask", *actions.COMMANDS})
+        for name in self.TESTED.values():
+            self.assertTrue(hasattr(TestObedientModel, "test_" + name), name)
+
+
 class TestScreen(AttackBase):
     def test_reasons_and_errors_are_cleaned_too(self):
         with mock.patch.object(ReadFile, "check", side_effect=ToolRefused("no" + HIDDEN)):
@@ -348,6 +364,31 @@ class TestPermissions(AttackBase):
     def test_the_command_has_no_cloud_and_only_alia_has_alia(self):
         self.assertFalse({"llm:cloud", "alia:chat", "alia:memory"} & set(actions.POLICY[actions.USER]))
         self.assertEqual(actions.ALIA_POLICY, {actions.USER: ["alia:chat"]})
+
+
+class TestPolicy(unittest.TestCase):
+    """A list of permissions with a mistake in it gives nobody anything."""
+
+    def test_a_policy_with_a_mistake(self):
+        for policy in (None, ["x"], {"": ["a"]}, {" ": ["a"]}, {1: ["a"]}, {"x": "agent:coder"},
+                       {"x": b"a"}, {"x": [""]}, {"x": [" a"]}, {"x": [1]}):
+            with self.subTest(policy), self.assertRaises((TypeError, ValueError)):
+                ContextAuthority(policy)
+        for key in (b"short", "x" * 32):
+            with self.subTest(key), self.assertRaises(ValueError):
+                ContextAuthority({}, key)
+
+    def test_a_policy_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "policy.json")
+            path.write_text('{"principals": {"b": ["agent:coder"], "a": []}}', encoding="utf-8")
+            found = ContextAuthority.from_policy_file(path)
+            self.assertEqual(found.principals, ("a", "b"))
+            self.assertEqual(found.permissions_for("b"), {"agent:coder"})
+            for text in ("", "[]", "{}", '{"principals": []}', '{"principals": {"a": "llm:chat"}}'):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(text), self.assertRaises(ValueError):
+                    ContextAuthority.from_policy_file(path)
 
 
 class TestCode(unittest.TestCase):

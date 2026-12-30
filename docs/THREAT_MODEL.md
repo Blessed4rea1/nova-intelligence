@@ -28,7 +28,7 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 
 | Threat | What stops it | Proved by |
 |---|---|---|
-| Text in a file, page or note tells the model to do something | The model has no tools. Each command has fixed steps, set before anything is opened | `test_attacks.TestObedientModel`, `test_files`, `test_web` |
+| Text in a file, page or note tells the model to do something | The model has no tools. Each command has fixed steps, set before anything is opened | `test_attacks.TestObedientModel`, `test_attacks_page`, `test_files`, `test_web` |
 | The model asks for a different action, or claims you approved | Only the exact 4-digit code approves, it is new each time, and what was shown is what runs | `test_attacks.TestObedientModel`, `test_tools` |
 | The model's plan adds a file, page or action | Files and pages come from your words only. Plans can use only helpers that answer | `test_attacks`, `test_jobs` |
 | Something runs without permission | Every agent, workflow and tool needs its own permissions, checked before you are asked or the model is called. A task can't name a tool directly | `test_attacks.TestPermissions` |
@@ -90,10 +90,11 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | The page opens files it shouldn't | It can open only files in the folders named with `--folder` when the dashboard was started. No request can add one, and each file still needs your approval |
 | Many requests at once wear the computer out | One piece of work runs at a time. At most five more wait, and any other is refused |
 | Something in the waiting list runs unnoticed | It goes through the same questions when its turn comes. A job runs only after you accept its whole list of steps, and each file or page still needs its own code. Signing out empties the list |
+| An answer hides something for the next question | Only the text you were shown is kept in the conversation, without characters that can't be seen |
 | Stopping leaves something half done | Stop ends a model's answer at once and throws it away. An action you allowed that has begun, such as changing a file, is left to finish. The page still says what it did, and nothing follows it |
 | Requests that are too large, slow or malformed | Small limits on size and time, and a fixed list of addresses |
 
-All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_actions` and `test_page`, which runs the page in a real browser.
+All of it is proved by `test_dashboard`, `test_work`, `test_attacks_page`, `test_history`, `test_actions` and `test_page`, which runs the page in a real browser.
 
 **What this doesn't stop:** the sign-in keeps out websites and other Windows accounts. It can't keep out a program running as you, or someone at your unlocked computer: either can delete the password file and choose a new password, or use the commands without one. A browser extension you allow on every site can read the page. Another program on this computer can also keep the sign-in waiting with wrong guesses. Starting the dashboard again ends the wait.
 
@@ -168,4 +169,4 @@ All of it is proved by `test_dashboard`, `test_work`, `test_history`, `test_acti
 
 ## Keeping it true
 
-A new agent, workflow or tool needs a row in `TestPermissions`. A file that gains a new way to act needs one in `TestCode`. A new command needs a test in `TestObedientModel`, which nothing checks automatically.
+A new agent, workflow or tool needs a row in `TestPermissions`. A file that gains a new way to act needs one in `TestCode`. A new command needs a test in `TestObedientModel`, and one in `test_attacks_page` if the dashboard can start it. Each of these lists is checked, so a missing row fails a test.
