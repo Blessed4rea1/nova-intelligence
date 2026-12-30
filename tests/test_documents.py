@@ -15,7 +15,7 @@ from nova_intelligence.providers import OllamaProvider
 TOP = Path(__file__).resolve().parent.parent
 PAGES = [TOP / "README.md", *sorted((TOP / "docs").glob("*.md")), TOP / "deploy/azure/README.md"]
 FENCE = re.compile(r"(?ms)^ *```(\w*)\n(.*?)^ *```")
-COMMAND = re.compile(r"python -m (nova_intelligence[\w.]*)(.*)")
+COMMAND = re.compile(r"python -m (nova_intelligence[\w.]*|demo\b)(.*)")
 
 
 def text(page):

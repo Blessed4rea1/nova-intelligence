@@ -18,6 +18,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 | **Cut short.** NOVA is killed while the model writes or while it asks, or the model stops in the middle of a job. Nothing is half done, the records are intact, and the next command works | `test_whole` |
 | **Together.** The terminal, dashboard, monitoring and backups all notice one changed record. What CIE learns is what the next request uses | `test_whole` |
 | **Attacks.** The model says whatever an attacker wants, on every command and everything the dashboard can start. Nothing happens that you did not allow | `test_attacks`, `test_attacks_page` |
+| **The demo** shows what it says, in a temporary folder that is gone afterwards, and stops if NOVA does something else | `test_demo` |
 | **A real browser** uses the dashboard | `test_page`, `test_outside` |
 
 ## Each part

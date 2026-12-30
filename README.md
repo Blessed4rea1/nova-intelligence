@@ -89,6 +89,7 @@ Version 0.1.0, for one person on one computer. It has no accounts for other peop
 |---|---|
 | [Installation](docs/INSTALL.md) | Set it up, check it, update it, remove it |
 | [Using NOVA](docs/USING.md) | Every command and the dashboard |
+| [Demo](docs/DEMO.md) | See it all in a minute, with made-up data |
 | [Architecture](docs/ARCHITECTURE.md) | The parts, with diagrams, and why it is built this way |
 | [Deployment](docs/DEPLOYMENT.md) | Production, releases, backups, monitoring, other devices, Azure |
 | [API and MCP](docs/API.md) | Python, the dashboard's requests, MCP programs, result codes |
