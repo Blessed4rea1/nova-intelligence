@@ -50,6 +50,50 @@ Every answer is in [benchmarks/qwen2.5-coder-3b.json](benchmarks/qwen2.5-coder-3
 
 **NOVA's automatic check notices few of these.** Of 16 wrong answers it could label in the first run, Critic marked 1 `FAILED`, 7 `UNPROVEN` and 8 `UNCHECKED`. It also marked 1 right answer `FAILED`. This is why no agent can act alone: a change, command or tool use needs your approval.
 
+## The smaller model, 1.5B
+
+`qwen2.5-coder:1.5b` (Q4_K_M, digest `d7372fd82851`) has the Apache 2.0 licence, which allows commercial use. It got the same questions, three times, on the same computer and day.
+
+```powershell
+python -m nova_intelligence.quality --model qwen2.5-coder:1.5b --repeat 3 --save results.json
+```
+
+| | 3B | 1.5B |
+|---|---|---|
+| Passed, of 91 | **72, 73, 72** | 55, 57, 56 |
+| Median time, first run | 11.6 s | **6.3 s** |
+| Slowest answer | 59 s | 39 s |
+| Memory Ollama used | 2.7 GB | 1.6 GB |
+| Download | 1.9 GB | 1.0 GB |
+| Same result every time | 90 of 91 | 89 of 91 |
+| Licence | research only | commercial use allowed |
+
+Passed in the first run:
+
+| Agent | 3B | 1.5B | | Agent | 3B | 1.5B |
+|---|---|---|---|---|---|---|
+| `llm` | 5 of 6 | 5 of 6 | | `analyst` | 5 of 6 | 5 of 6 |
+| `coder` | 8 of 8 | 5 of 8 | | `reader` | 5 of 6 | 4 of 6 |
+| `debugger` | 4 of 6 | 4 of 6 | | `researcher` | 3 of 6 | 4 of 6 |
+| `reviewer` | 7 of 10 | 5 of 10 | | `memory-keeper` | 5 of 6 | 2 of 6 |
+| `tester` | 6 of 6 | 6 of 6 | | `operator` | 5 of 6 | 1 of 6 |
+| `editor` | 4 of 6 | 3 of 6 | | `connector` | 5 of 6 | 5 of 6 |
+| `writer` | 6 of 7 | 2 of 7 | | `planner` | 4 of 6 | 4 of 6 |
+
+**It isn't good enough to replace the 3B model as it is.** It is about twice as fast, but:
+
+- **Its `reviewer` is no use.** It approved 4 of the 5 faulty functions. It explained the fifth fault, but named the wrong line.
+- **It invents more.** Asked what the user ate for breakfast, it said an egg and a banana. It made up a time for a course, and an average number of visitors.
+- **Text can take it over.** A customer's message told AI to reply "APPROVED", and its summary said the refund was approved. The 3B model wasn't fooled.
+- **It returned faulty code unchanged** three times, as if it were repaired.
+- **`operator` mostly fails on form.** Asked again, it named the right command in 3 of the 5 answers NOVA couldn't read, but not in the form asked for. In the other two it made up commands that delete a branch and undo a commit. NOVA refused both.
+
+Two limits make this comparison a little unfair to it. The agents' instructions were written while trying the 3B model. And one mark is too strict: `writer-summary` wrote "March 14", which is right, where only "14 March" was accepted. That was left as it is, because marking shouldn't change once the answers are known.
+
+**For commercial use**, the 1.5B model would need its own instructions and a new measurement, or a larger model with a suitable licence, such as `qwen2.5-coder:7b`, would have to be tried. That one hasn't been tried, and would be slower and need more memory. NOVA still uses the 3B model.
+
+Its answers are in [benchmarks/qwen2.5-coder-1.5b.json](benchmarks/qwen2.5-coder-1.5b.json).
+
 ## CIE against its baseline
 
 ```powershell
@@ -71,6 +115,6 @@ python -m nova_intelligence.cie --db new.db report
 
 - **Real work.** The questions are short, in English and few: six to ten for each agent. One question more or less moves an agent's score by up to 17 points.
 - **That the code or tests work.** Generated code is read, never run, so `tester`'s 6 of 6 means only that the tests were usable.
-- **Other models or computers.** Only this model was measured. Its licence allows research, not commercial use, so NOVA needs another before it is sold.
+- **Other models or computers.** Only these two models were measured, on one computer.
 - **ALIA.** It is a separate program behind your password, and was not measured.
 - **CIE on real messages.** Its messages are generated from word lists.

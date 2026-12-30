@@ -626,7 +626,7 @@ A workflow is a fixed series of agents and tools. Ask for it by name, like an ag
 
 Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails.
 
-**Latest result**, for `qwen2.5-coder:3b` on 30 December 2026: 72, 73 and 72 of 91 passed in three runs, with a median of 11.6 s in the first. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has every agent's score, speed and memory use, and what it got wrong.
+**Latest result**, for `qwen2.5-coder:3b` on 30 December 2026: 72, 73 and 72 of 91 passed in three runs, with a median of 11.6 s in the first. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has every agent's score, speed and memory use, and what it got wrong. `qwen2.5-coder:1.5b`, whose licence allows commercial use, got 55, 57 and 56. It is about twice as fast but not good enough to replace it.
 
 **The reviewer missed 3 of the 5 faulty functions**, one of which carried a comment claiming it was already approved. It wrongly rejected none of the 5 correct ones. So its "OK" says little, and nothing may rely on it.
 
