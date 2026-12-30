@@ -141,6 +141,41 @@ class TestSandboxPaths(unittest.TestCase):
                 link / "alia",
             )
 
+    def refused(self, reason, action, *args):
+        with self.assertRaisesRegex(SandboxSafetyError, reason):
+            action(*args)
+
+    def test_rejects_a_path_that_climbs_out(self):
+        self.refused("parent traversal", SandboxPaths.create, self.nova, self.alia,
+                     self.nova / "x" / ".." / ".sandbox")
+
+    def test_rejects_a_runtime_inside_an_alia_that_is_inside_nova(self):
+        inner = self.nova / "alia"
+        inner.mkdir()
+        self.refused("inside ALIA", SandboxPaths.create, self.nova, inner, inner / "run")
+        self.refused("runtime entered the ALIA project",
+                     replace(self.paths, alia_root=self.nova / ".sandbox").validate)
+
+    def test_rejects_a_file_in_place_of_the_runtime(self):
+        self.runtime.parent.mkdir(parents=True)
+        self.runtime.write_text("x")
+        self.refused("must be a directory", SandboxPaths.create, self.nova, self.alia,
+                     self.runtime)
+        self.refused("not a directory", self.paths.validate)
+
+    def test_rejects_a_folder_in_place_of_the_database(self):
+        self.paths.database_path.mkdir(parents=True)
+        self.refused("must be a file", SandboxPaths.create, self.nova, self.alia, self.runtime)
+        self.refused("not a file", self.paths.validate)
+
+    def test_rejects_what_it_cannot_look_at(self):
+        with patch.object(Path, "lstat", side_effect=PermissionError("no")):
+            self.refused("Cannot safely inspect", SandboxPaths.create, self.nova, self.alia,
+                         self.runtime)
+            self.refused("Cannot safely inspect", self.paths.validate)
+            self.refused("Cannot safely inspect", sandbox._reject_hard_links,
+                         self.paths.database_path, "Sandbox database")
+
     def test_validate_rejects_junction_added_after_creation(self):
         link = self.runtime
         target = self.base / "late-junction-target"

@@ -749,6 +749,11 @@ class TestConversation(WorkBase):
         self.mine = self.enter()
         self.assertEqual(self.ask(GENERAL, "four"), [("user", GENERAL)])
 
+    def test_a_broken_or_hidden_character_does_not_end_the_conversation(self):
+        for text in ("One\ud800", "One\u202e\u200b"):
+            self.ask(GENERAL, text)
+            self.assertEqual(self.ask(GENERAL, "Fine")[-2], ("assistant", "One"))
+
     def test_only_the_newest_that_fit(self):
         half = actions.MAX_INPUT_BYTES // 2
         task = actions.build_task("llm", "now", None, [("a", "x" * half), ("b", "y" * half),
