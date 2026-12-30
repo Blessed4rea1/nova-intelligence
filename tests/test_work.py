@@ -71,7 +71,9 @@ class WorkBase(ServerBase):
         return found
 
     def until(self, ready):
-        for _ in range(1000):
+        # Long, because a busy computer can stall for ten seconds. Something stuck still fails.
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
             found = self.look()
             if ready(found):
                 return found

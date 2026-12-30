@@ -51,7 +51,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 
 ## What they don't show
 
-- **Whether a model's answers are good.** `python -m nova_intelligence.quality` measures that with a real model.
+- **Whether a model's answers are good.** `python -m nova_intelligence.quality` measures that with a real model. The results are in [BENCHMARKS.md](BENCHMARKS.md).
 - **The real ALIA, Groq, NVIDIA, Azure or a phone.** Stand-ins take their place. `python -m nova_intelligence.alia.live_test` checks the real ALIA, and you start it yourself.
 - **Other computers.** Windows 10 and GitHub's Windows are the only ones they have run on.
 - **That NOVA is safe.** They catch what someone thought of. The [threat model](THREAT_MODEL.md) says what nothing here stops.
