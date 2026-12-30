@@ -105,7 +105,7 @@ All of it is proved by `test_dashboard`, `test_work`, `test_attacks_page`, `test
 | Threat | What stops it | Proved by |
 |---|---|---|
 | Someone who can reach the address knows or guesses the password | Each sign-in also takes a 6-digit code from your phone. A code is good once, for about a minute. The answer never says which of the two was wrong | `test_outside` |
-| Someone keeps guessing | A wait of one minute after three wrong tries, which doubles up to an hour. [Monitoring](../README.md#be-told-when-something-is-wrong) tells you after five in a day, and the log shows whether the password was right | `test_outside`, `test_monitor` |
+| Someone keeps guessing | A wait of one minute after three wrong tries, which doubles up to an hour. [Monitoring](DEPLOYMENT.md#be-told-when-something-is-wrong) tells you after five in a day, and the log shows whether the password was right | `test_outside`, `test_monitor` |
 | A device is lost or left open | You are signed out after 10 minutes without use, and after 4 hours in any case. Signing in on another device ends its sign-in too | `test_outside` |
 | Someone listens on the way | The page works only at the `https://` name. Its cookie is sent only over encrypted connections and to that one name | `test_outside`, with a real browser and connection |
 | The second step is left out, or passed by | NOVA doesn't start without it, and then answers no other name, not even `127.0.0.1` | `test_outside` |

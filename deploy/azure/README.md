@@ -25,7 +25,7 @@ A demo of one day costs about £2. A forgotten one costs about £63 a month.
 
 ## Before you start
 1. Sign in at [portal.azure.com](https://portal.azure.com) with your own account. Look under **Subscriptions** at which one you will use and how much credit is left.
-2. Get two releases, so that you can show an update: `nova-0.1.0.zip` and a newer one. [Let GitHub build them](../../README.md#build-a-release-on-github), or run `python -m nova_intelligence.releases pack FOLDER` in the project for each version. The scripts here stay the same for both.
+2. Get two releases, so that you can show an update: `nova-0.1.0.zip` and a newer one. [Let GitHub build them](../../docs/DEPLOYMENT.md#build-a-release-on-github), or run `python -m nova_intelligence.releases pack FOLDER` in the project for each version. The scripts here stay the same for both.
 3. In the portal, open **Cloud Shell**, choose **PowerShell**, and **No storage account required**. Upload `nova-demo.ps1`, `install.ps1` and both releases with its **Manage files** menu. Cloud Shell forgets them when it closes.
 
 ## Make it
