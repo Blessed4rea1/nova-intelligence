@@ -15,6 +15,18 @@ flowchart LR
     end
 ```
 
+![NOVA's dashboard asks for approval. A file told the model to swap a payment address, and both changed lines are shown above the code to type.](docs/images/approval.png)
+
+*A made-up invoice tells the model to swap the payment address, and here the model obeys. You see the changed line before anything is written.*
+
+## See it in a minute
+
+```powershell
+python -m demo
+```
+
+Ten parts with made-up data, from a first question to an update and the way back. It needs Windows, Python and Git, but no model or account, and it leaves nothing behind. [What it shows](docs/DEMO.md).
+
 ## Start
 
 You need Windows 10 or 11, Python 3.9 or later, Git and Ollama. [Installation](docs/INSTALL.md) has every step.
@@ -89,7 +101,8 @@ Version 0.1.0, for one person on one computer. It has no accounts for other peop
 |---|---|
 | [Installation](docs/INSTALL.md) | Set it up, check it, update it, remove it |
 | [Using NOVA](docs/USING.md) | Every command and the dashboard |
-| [Demo](docs/DEMO.md) | See it all in a minute, with made-up data |
+| [Project report](docs/PORTFOLIO.md) | The problem, the design, the results and their limits |
+| [Demo](docs/DEMO.md) | What each part of it shows, and what it leaves out |
 | [Architecture](docs/ARCHITECTURE.md) | The parts, with diagrams, and why it is built this way |
 | [Deployment](docs/DEPLOYMENT.md) | Production, releases, backups, monitoring, other devices, Azure |
 | [API and MCP](docs/API.md) | Python, the dashboard's requests, MCP programs, result codes |
