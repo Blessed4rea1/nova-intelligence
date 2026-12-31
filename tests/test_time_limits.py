@@ -45,7 +45,7 @@ class LimitBase(LogBase):
 
     def go(self, orchestrator, task=None):
         started = time.monotonic()
-        result = orchestrator.execute(task or make_task(), self.authority.issue("anfal"))
+        result = orchestrator.execute(task or make_task(), self.authority.issue("owner"))
         self.took = time.monotonic() - started
         return result
 
@@ -168,9 +168,9 @@ class TestTimeout(LimitBase):
     def test_an_agent_that_never_returns_does_not_keep_nova_open(self):
         code = ("import threading\n"
                 "from tests.test_task_log import *\n"
-                "a = ContextAuthority({'anfal': ['test:run']}); r = AgentRegistry()\n"
+                "a = ContextAuthority({'owner': ['test:run']}); r = AgentRegistry()\n"
                 "r.register(ScriptedAgent(lambda t: threading.Event().wait()), 0.2)\n"
-                "print(Orchestrator(r, a).execute(make_task(), a.issue('anfal')).error_code)\n")
+                "print(Orchestrator(r, a).execute(make_task(), a.issue('owner')).error_code)\n")
         child = subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=30,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual((child.returncode, child.stdout.strip()), (0, b"TASK_TIMEOUT"),
@@ -237,10 +237,10 @@ class TestSlowServer(LimitBase):
             client._authenticated, client._csrf_token = True, "token"
         router = ProviderRouter({"ollama": OllamaProvider(
             base_url=url if agent == "llm" else "http://127.0.0.1:1", timeout=network_timeout)})
-        authority = ContextAuthority({"anfal": ["llm:chat", "alia:chat"]})
+        authority = ContextAuthority({"owner": ["llm:chat", "alia:chat"]})
         runtime = NovaRuntime(router, client, authority, self.log, {agent: limit})
         started = time.monotonic()
-        result = runtime.execute(Task("t", agent, MESSAGES, {}), authority.issue("anfal"))
+        result = runtime.execute(Task("t", agent, MESSAGES, {}), authority.issue("owner"))
         self.assertLess(time.monotonic() - started, 5)
         return result.error_code
 

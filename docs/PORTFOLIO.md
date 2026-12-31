@@ -1,6 +1,6 @@
 # NOVA Intelligence: project report
 
-A draft for an MSc Computer Engineering portfolio. It says what was built, how it was tested, what the results show and what they don't. [The last section](#for-the-author-to-complete) lists what only the author can add.
+By Abdiqafar Mohamoud. It says what was built, how it was tested, what the results show and what they don't.
 
 ## Summary
 
@@ -137,17 +137,6 @@ python -m unittest discover -s tests
 ```
 
 [Installation](INSTALL.md) lists what you need.
-
-## For the author to complete
-
-Leave none of these in a version you hand in:
-
-- Your name, student number, course, supervisor and word count.
-- **Your own part.** What you decided, checked and changed yourself, and who made the first two commits, which carry a different name in Git.
-- **The university's rules on AI.** Describe its use in the form they ask for. If they don't allow this much, ask your supervisor before you hand anything in.
-- **What you learned**, in your own words.
-- **The sources.** Read each one before you cite it, and add those your course expects.
-- Any marking criteria this draft doesn't answer.
 
 ## References
 

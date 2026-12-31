@@ -85,6 +85,10 @@ Testing and production keep those two files in their own folder, such as `.nova\
 
 To see what NOVA did, use `--verify` or the dashboard's Activity page.
 
+## Report a weakness
+
+Please don't open a public issue for it. On GitHub, use **Security > Report a vulnerability** in this repository. If that button is missing, open an issue that asks for a private contact, without details. Only the newest version gets fixes.
+
 ## Before commercial use
 
 NOVA isn't ready for it. These are still missing:

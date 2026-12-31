@@ -142,7 +142,7 @@ class ZeroPermissionAgent(Agent):
 class RuntimeSecurityBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.router = ProviderRouter({"ollama": FakeProvider()}, default_provider="ollama")
-        self.authority = ContextAuthority({"anfal": {"llm:chat"}, "guest": set()})
+        self.authority = ContextAuthority({"owner": {"llm:chat"}, "guest": set()})
         log = TaskLog(":memory:")
         self.addCleanup(log.close)
         self.runtime = NovaRuntime(self.router, authority=self.authority, task_log=log)
@@ -170,8 +170,8 @@ class RuntimeSecurityBoundaryTests(unittest.TestCase):
         self.assertEqual(result.error_code, "CONTEXT_NOT_ISSUED")
 
     def test_context_from_another_authority_is_rejected(self):
-        other = ContextAuthority({"anfal": {"llm:chat"}})
-        result = self.runtime.execute(self.task, other.issue("anfal"))
+        other = ContextAuthority({"owner": {"llm:chat"}})
+        result = self.runtime.execute(self.task, other.issue("owner"))
         self.assertEqual(result.error_code, "CONTEXT_NOT_ISSUED")
 
     def test_permissions_come_from_policy_not_caller(self):
@@ -180,7 +180,7 @@ class RuntimeSecurityBoundaryTests(unittest.TestCase):
         self.assertEqual(result.error_code, "PERMISSION_DENIED")
 
     def test_issued_context_runs(self):
-        result = self.runtime.execute(self.task, self.authority.issue("anfal"))
+        result = self.runtime.execute(self.task, self.authority.issue("owner"))
         self.assertTrue(result.success)
 
     def test_unknown_principal_cannot_get_context(self):
@@ -190,10 +190,10 @@ class RuntimeSecurityBoundaryTests(unittest.TestCase):
             self.authority.issue("stranger")
 
     def test_metadata_with_lists_round_trips(self):
-        ctx = self.authority.issue("anfal", metadata={"tags": ["a", "b"], "n": {"x": 1}})
+        ctx = self.authority.issue("owner", metadata={"tags": ["a", "b"], "n": {"x": 1}})
         self.assertTrue(self.authority.verify(ctx))
 
     def test_runtime_without_authority_denies_everything(self):
         runtime = NovaRuntime(self.router)
-        ctx = ExecutionContext("r", "anfal", {"llm:chat"}, {})
+        ctx = ExecutionContext("r", "owner", {"llm:chat"}, {})
         self.assertEqual(runtime.execute(self.task, ctx).error_code, "CONTEXT_NOT_ISSUED")

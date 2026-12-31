@@ -119,4 +119,4 @@ python -m unittest discover -s tests
 
 The tests need no model, internet or account.
 
-There is no licence file, so nobody else has permission to use or copy this code yet.
+Copyright (c) 2026 Abdiqafar Mohamoud. You are welcome to read this code. There is no licence yet, so nobody else has permission to use, change or share it.

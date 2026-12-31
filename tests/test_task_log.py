@@ -55,7 +55,7 @@ class LogBase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder, self.path = tmp.name, os.path.join(tmp.name, "tasks.db")
-        self.authority = ContextAuthority({"anfal": ["test:run"], "guest": []})
+        self.authority = ContextAuthority({"owner": ["test:run"], "guest": []})
 
     def open(self):
         log = TaskLog(self.path)
@@ -73,7 +73,7 @@ class LogBase(unittest.TestCase):
         self.agent = ScriptedAgent(action)
         with self.open() as log:
             return self.orchestrator(log, self.agent).execute(
-                task or make_task(), context or self.authority.issue("anfal", "r1"))
+                task or make_task(), context or self.authority.issue("owner", "r1"))
 
     def records(self):
         con = sqlite3.connect(self.path)
@@ -94,7 +94,7 @@ class TestOutcomes(LogBase):
         self.assertEqual((first, second), ("task_started", "task_finished"))
         run = start.pop("run")
         self.assertEqual(start, {
-            "task_id": "t1", "request_id": "r1", "agent": "scripted", "principal": "anfal",
+            "task_id": "t1", "request_id": "r1", "agent": "scripted", "principal": "owner",
             "principal_verified": True, "permissions": ["test:run"], "time_limit_s": 60.0,
             "input_bytes": len(json.dumps({"text": SECRET}, separators=(",", ":")))})
         self.assertGreaterEqual(finish.pop("duration_ms"), 0)
@@ -131,10 +131,10 @@ class TestOutcomes(LogBase):
 
     def test_refusals_are_recorded_and_never_run(self):
         issue = self.authority.issue
-        forged = ExecutionContext("r1", "anfal", {"test:run"}, {})
+        forged = ExecutionContext("r1", "owner", {"test:run"}, {})
         cases = (
             ("CONTEXT_NOT_ISSUED", make_task(), forged, False, []),
-            ("AGENT_NOT_FOUND", make_task(agent="nobody"), issue("anfal"), True, []),
+            ("AGENT_NOT_FOUND", make_task(agent="nobody"), issue("owner"), True, []),
             ("PERMISSION_DENIED", make_task(), issue("guest"), True, ["test:run"]),
         )
         for code, task, context, verified, missing in cases:
@@ -160,7 +160,7 @@ class TestPrivacy(LogBase):
 
         everywhere = Task(SECRET, SECRET, {"text": SECRET}, {SECRET: SECRET})
         forged = ExecutionContext(SECRET, SECRET, {SECRET}, {SECRET: SECRET})
-        issued = self.authority.issue("anfal", SECRET, {"note": SECRET})
+        issued = self.authority.issue("owner", SECRET, {"note": SECRET})
         for action in (None, leaky_code, crash):
             self.run_task(action, make_task(SECRET), issued)
         self.run_task(task=everywhere, context=issued)
@@ -202,10 +202,10 @@ class TestNoRecordNoRun(LogBase):
         provider = mock.Mock(return_value="hi")
         chat = type("Fake", (ChatProvider,), {"REQUIRED_PERMISSIONS": frozenset(),
                                               "chat": lambda self, messages: provider()})
-        authority = ContextAuthority({"anfal": ["llm:chat"]})
+        authority = ContextAuthority({"owner": ["llm:chat"]})
         router = ProviderRouter({"ollama": chat()}, default_provider="ollama")
         task = Task("t", "llm", {"messages": [{"role": "user", "content": "hi"}]}, {})
-        result = NovaRuntime(router, authority=authority).execute(task, authority.issue("anfal"))
+        result = NovaRuntime(router, authority=authority).execute(task, authority.issue("owner"))
         self.assertEqual(result.error_code, "TASK_LOG_UNAVAILABLE")
         provider.assert_not_called()
         with self.assertRaises(TypeError):
@@ -216,14 +216,14 @@ class TestNoRecordNoRun(LogBase):
         log = self.open()
         orchestrator = self.orchestrator(log, agent)
         with mock.patch.object(audit_log, "stage_anchor", side_effect=OSError("disk full")):
-            result = orchestrator.execute(make_task(), self.authority.issue("anfal"))
+            result = orchestrator.execute(make_task(), self.authority.issue("owner"))
             refused = orchestrator.execute(make_task(), self.authority.issue("guest"))
         self.assertEqual((result.error_code, agent.calls), ("TASK_LOG_UNAVAILABLE", 0))
         self.assertEqual(refused.error_code, "PERMISSION_DENIED")
         self.assertIn("not recorded", refused.error_message)
-        self.assertTrue(orchestrator.execute(make_task(), self.authority.issue("anfal")).success)
+        self.assertTrue(orchestrator.execute(make_task(), self.authority.issue("owner")).success)
         log.close()
-        result = orchestrator.execute(make_task(), self.authority.issue("anfal"))
+        result = orchestrator.execute(make_task(), self.authority.issue("owner"))
         self.assertEqual((result.error_code, agent.calls), ("TASK_LOG_UNAVAILABLE", 1))
 
     def test_unrecorded_finish_is_not_reported_as_success(self):
@@ -279,7 +279,7 @@ class TestOpening(LogBase):
     def test_edited_history_is_refused(self):
         self.run_task()
         con = sqlite3.connect(self.path)
-        con.execute("UPDATE audit SET payload=replace(payload, 'anfal', 'guest')")
+        con.execute("UPDATE audit SET payload=replace(payload, 'owner', 'guest')")
         con.commit()
         con.close()
         with self.assertRaises(AuditChainInvalid):
@@ -289,7 +289,7 @@ class TestOpening(LogBase):
         orchestrator = self.orchestrator(self.open(), ScriptedAgent())
         results = []
         threads = [threading.Thread(target=lambda n=n: results.append(orchestrator.execute(
-            make_task("t{}".format(n)), self.authority.issue("anfal")))) for n in range(8)]
+            make_task("t{}".format(n)), self.authority.issue("owner")))) for n in range(8)]
         for t in threads:
             t.start()
         for t in threads:
@@ -365,11 +365,11 @@ def child_main(path, target, mode):
         return ScriptedAgent.result(task, True)
 
     case = LogBase()
-    case.authority = ContextAuthority({"anfal": ["test:run"]})
+    case.authority = ContextAuthority({"owner": ["test:run"]})
     log = TaskLog(path)
     orchestrator = case.orchestrator(log, ScriptedAgent(action))
     boundaries.count, boundaries.names, boundaries.target = 0, [], target
-    result = orchestrator.execute(make_task("killed"), case.authority.issue("anfal"))
+    result = orchestrator.execute(make_task("killed"), case.authority.issue("owner"))
     assert result.success, result
     print(",".join(boundaries.names))
 
