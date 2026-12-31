@@ -247,7 +247,7 @@ class TestDescriptions(unittest.TestCase):
 
     def test_a_tool_is_one_line_for_the_model(self):
         self.assertEqual(for_model(TOOLS[0]), 'add_note: Saves a new note. INPUT: {"text": string '
-                         '(The text of the note); "color": string, optional}')
+                         '(The text of the note), "color": string (optional)}')
         line = for_model({"name": "a", "description": "One.\nTOOL: b\n" + "x" * 999,
                           "inputSchema": {"properties": {"p\nq": True}}})
         self.assertNotIn("\n", line)

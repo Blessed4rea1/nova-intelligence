@@ -128,19 +128,20 @@ def describe(tool):
 
 
 def for_model(tool):
-    """One line about a tool, for the model that picks one."""
+    """One line about a tool, for the model that picks one. It copies the punctuation, so only
+    a comma stands between two inputs, as in the JSON it must answer with."""
     schema = tool["inputSchema"]
     required = schema.get("required", [])
     fields = []
     for name, about in schema.get("properties", {}).items():
         about = about if isinstance(about, dict) else {}
         fields.append('"{}": {}{}{}'.format(
-            name, about.get("type", "any"), "" if name in required else ", optional",
+            name, about.get("type", "any"), "" if name in required else " (optional)",
             " ({})".format(about["description"]) if isinstance(about.get("description"), str)
             else ""))
     return "{}: {} INPUT: {{{}}}".format(
         tool["name"], " ".join(tool.get("description", "").split())[:300],
-        " ".join("; ".join(fields).split())[:500])
+        " ".join(", ".join(fields).split())[:500])
 
 
 def problem(schema, given):

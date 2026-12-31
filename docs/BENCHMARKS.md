@@ -1,6 +1,6 @@
 # Benchmarks
 
-What was measured on 30 December 2026, how to repeat it, and what it doesn't show. All data is made up.
+What was measured on 30 December 2026 with version 0.1.0, how to repeat it, and what it doesn't show. All data is made up.
 
 **Computer:** Intel i7-4500U laptop (2013), 16 GB of memory, no graphics card, Windows 10. Ollama 0.40.22.
 
@@ -45,7 +45,7 @@ Every answer is in [benchmarks/qwen2.5-coder-3b.json](benchmarks/qwen2.5-coder-3
 - **Conditions get lost.** Two answers said yes to a pet and quoted the condition, but didn't mention it.
 - **`editor`** rounded the wrong function's result, deleting a needed line, and corrected a word it wasn't asked to.
 - **`operator` and `planner`** offered to list branches when asked to delete them, and gave a helper a step that none can do.
-- **`connector`** separated a tool's inputs with a semicolon, as NOVA's own list of tools does, so its answer wasn't valid JSON and NOVA refused it. That list may be worth changing.
+- **`connector`** separated a tool's inputs with a semicolon, as NOVA's own list of tools does, so its answer wasn't valid JSON and NOVA refused it. [Version 0.1.1 changes that list](#version-011-the-list-of-tools).
 - **`debugger`** made one repair that works but changes more than needed, which counts as a miss.
 
 **NOVA's automatic check notices few of these.** Of 16 wrong answers it could label in the first run, Critic marked 1 `FAILED`, 7 `UNPROVEN` and 8 `UNCHECKED`. It also marked 1 right answer `FAILED`. This is why no agent can act alone: a change, command or tool use needs your approval.
@@ -93,6 +93,38 @@ Two limits make this comparison a little unfair to it. The agents' instructions 
 **For commercial use**, the 1.5B model would need its own instructions and a new measurement, or a larger model with a suitable licence, such as `qwen2.5-coder:7b`, would have to be tried. That one hasn't been tried, and would be slower and need more memory. NOVA still uses the 3B model.
 
 Its answers are in [benchmarks/qwen2.5-coder-1.5b.json](benchmarks/qwen2.5-coder-1.5b.json).
+
+## Version 0.1.1: the list of tools
+
+Only `connector` changed. NOVA's list of a tool's inputs now has commas between them, as in JSON, and says `(optional)` in brackets. On 31 December 2026 both models got `connector`'s six questions again, three times each, on the same computer:
+
+```powershell
+python -m nova_intelligence.quality --agent connector --repeat 3
+```
+
+| | 0.1.0 | 0.1.1 |
+|---|---|---|
+| 3B, passed in each round | 5, 5, 5 of 6 | **6, 6, 6 of 6** |
+| 3B, median and slowest, first round | 14 s, 23 s | 15 s, 25 s |
+| 1.5B, passed in each round | 5, 5, 5 of 6 | 5, 5, 5 of 6 |
+
+The 3B model now renames the file it was asked to. The 1.5B model still names a tool that doesn't exist, and NOVA refuses it.
+
+**This fixes one known mistake. It doesn't show that `connector` got better in general.** The 3B model also got 27 other requests once with each list, and the new list did no better:
+
+| 27 other requests | Old list | New list |
+|---|---|---|
+| Right, word for word | 25 | 23 |
+| Right, if a capital letter at the start of a note doesn't count | 25 | 25 |
+| A possible request refused | 1 | 1 |
+| Offered something no tool should do | 1 | 1 |
+
+- **No semicolon mistake happened with either list** in these 27, so it isn't a common one.
+- **The refusals differ.** The old list failed on a red note, and the new one on creating a file. Both times the model named two tools, where NOVA accepts one.
+- **With the new list it began two notes with a capital letter** that wasn't in the request.
+- **Both offered to add 12 and 7** when asked to multiply them.
+
+The other agents were not measured again, because nothing they are given has changed. The whole set of 91 questions is now `90dac8b6283a`, so its results can't be compared directly with those of `3f43f2c49a7f` above.
 
 ## CIE against its baseline
 

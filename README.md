@@ -84,7 +84,7 @@ So about one answer in five was wrong, even with the better model. **Treat every
 
 ## Where it stands
 
-Version 0.1.0, for one person on one computer. It has no accounts for other people.
+Version 0.1.1, for one person on one computer. It has no accounts for other people.
 
 | | State |
 |---|---|
