@@ -116,7 +116,7 @@ authority = ContextAuthority.from_policy_file("policy.json")   # keep outside NO
 router = ProviderRouter({"ollama": OllamaProvider("qwen2.5-coder:3b", temperature=0)})
 with TaskLog("nova_tasks.db") as log:     # keep it open for as long as NOVA runs
     runtime = NovaRuntime(router, authority=authority, task_log=log)
-    ctx = authority.issue("anfal")        # after you have authenticated the caller
+    ctx = authority.issue("owner")        # after you have authenticated the caller
     runtime.execute(Task("t1", "llm", {"messages": [{"role": "user", "content": "Hi"}]}, {}), ctx)
     runtime.execute(Task("t2", "coder", {"request": "Rename x to price.", "material": code}, {}), ctx)
 ```

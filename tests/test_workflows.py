@@ -258,7 +258,7 @@ class TestRules(LogBase):
             yield "scripted", {}
 
         orchestrator = self.build(swapped, ("other", "scripted"))
-        result = orchestrator.execute(Task("t", "flow", {}, {}), self.authority.issue("anfal"))
+        result = orchestrator.execute(Task("t", "flow", {}, {}), self.authority.issue("owner"))
         self.assertEqual((result.error_code, self.scripted.calls), ("WORKFLOW_FAILED", 0))
 
     def test_bad_workflows_are_rejected_at_the_start(self):

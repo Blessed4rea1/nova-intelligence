@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
         self.log = TaskLog(self.path)
         self.addCleanup(self.log.close)
         self.authority = ContextAuthority(
-            {"anfal": ["tool:send", "tool:clock"], "guest": ["tool:clock", "agent:coder"]})
+            {"owner": ["tool:send", "tool:clock"], "guest": ["tool:clock", "agent:coder"]})
         self.send, self.clock = Send(), Clock()
 
     def runner(self, ask=yes, *more):
@@ -68,7 +68,7 @@ class Base(unittest.TestCase):
         registry.seal()
         return ToolRunner(registry, self.authority, self.log, ask)
 
-    def call(self, runner, name="tool:send", args=INPUT, who="anfal", **kw):
+    def call(self, runner, name="tool:send", args=INPUT, who="owner", **kw):
         return runner.execute(Task("t1", name, args, {}, **kw), self.authority.issue(who))
 
     def records(self):
@@ -98,7 +98,7 @@ class TestPermission(Base):
         ask.assert_not_called()
 
     def test_a_forged_context_is_refused(self):
-        forged = ExecutionContext("r", "anfal", {"tool:send"}, {})
+        forged = ExecutionContext("r", "owner", {"tool:send"}, {})
         self.refused(self.runner().execute(Task("t1", "tool:send", INPUT, {}), forged),
                      "CONTEXT_NOT_ISSUED")
 
@@ -115,7 +115,7 @@ class TestPermission(Base):
             registry.register(self.send)
         registry.seal()
         result = Orchestrator(registry, self.authority, self.log).execute(
-            Task("t1", "tool:send", INPUT, {}), self.authority.issue("anfal"))
+            Task("t1", "tool:send", INPUT, {}), self.authority.issue("owner"))
         self.refused(result, "AGENT_NOT_FOUND")
 
 
@@ -142,7 +142,7 @@ class TestApproval(Base):
         self.assertEqual(self.send.ran, [INPUT])
         self.assertEqual((dict(seen[0].args), seen[0].tool, seen[0].principal,
                           seen[0].description, seen[0].task_id),
-                         (INPUT, "tool:send", "anfal", "Sends a message", "t1"))
+                         (INPUT, "tool:send", "owner", "Sends a message", "t1"))
 
     def test_only_true_approves(self):
         for answer in (False, None, 1, "yes", "True", [True], mock.Mock()):
@@ -190,7 +190,7 @@ class TestApproval(Base):
             self.send.NAME, self.send.run = "clock", lambda args: self.fail("replaced")
             return True
 
-        result = self.runner(ask).execute(task, self.authority.issue("anfal"))
+        result = self.runner(ask).execute(task, self.authority.issue("owner"))
         self.assertEqual((result.success, result.agent), (True, "tool:send"))
         self.assertEqual(self.send.ran, [INPUT])
         self.assertEqual(self.records()[0][1]["agent"], "tool:send")
@@ -259,7 +259,7 @@ class TestCheck(Base):
 
 class TestTerminal(unittest.TestCase):
     def request(self, to="Sam"):
-        return ApprovalRequest("tool:send", "Sends a message", {"to": to}, "anfal", "t1")
+        return ApprovalRequest("tool:send", "Sends a message", {"to": to}, "owner", "t1")
 
     def ask(self, reply):
         """reply gets the code that was shown."""
@@ -357,7 +357,7 @@ class TestLog(Base):
         (first, start), (second, finish) = self.records()
         self.assertEqual((first, second), ("task_started", "task_finished"))
         self.assertEqual((start["agent"], start["principal"], start["approval"], start["run"]),
-                         ("tool:send", "anfal", "given", finish["run"]))
+                         ("tool:send", "owner", "given", finish["run"]))
         self.assertNotIn(SECRET, json.dumps([start, finish]))
         self.assertTrue(self.log._audit.verify_audit())
 
