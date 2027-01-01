@@ -142,6 +142,19 @@ Task("t1", "planner", {"request": "...", "provider": "groq"}, {})
 - **The key** is read from the `GROQ_API_KEY` environment variable and sent only to `api.groq.com`. NOVA doesn't read `.env` files, though Git now ignores them.
 - NVIDIA has no such limit yet.
 
+### Using Azure
+Use the command's [`--mode`](USING.md#use-your-own-azure-model). `cloud.py` joins the parts that `AzureProvider` can't work without:
+
+| Part | What it does |
+|---|---|
+| `SpendLimit` | Counts the most a request can cost before it is sent. Limits money for a day and a month, requests for a day, and tokens for a session |
+| `Approvals` | Holds a fingerprint of each exact request a person approved. `chat` refuses anything else with `PROVIDER_NOT_APPROVED` |
+| `key` | A function that returns the key when it is needed |
+
+- **Permissions:** `llm:cloud` and `llm:azure`. Guardian also wants `"source": "fixed"` or `"typed"` in the task's metadata, which only NOVA's own code should set.
+- **No workflow can use it,** because a workflow's steps carry no source.
+- **Nothing is tried again,** except in the benchmark: if Azure gets too many requests, that question is sent once more.
+
 ### Specialist agents
 Each one has a single job, fixed instructions and its own permission. All use the same model router as `llm`.
 

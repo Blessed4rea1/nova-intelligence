@@ -189,7 +189,7 @@ def post_json(url, payload, headers, timeout, use_environment_proxy=True, *, met
         # later is an OSError, and the provider may then still be working.
         raise ProviderConnectionError("Could not connect to provider") from exc
 
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise ProviderError("Provider connection failed") from exc
 
     try:

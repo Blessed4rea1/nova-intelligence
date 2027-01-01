@@ -13,18 +13,21 @@ is decided by plain code. You then approve the exact text and its highest cost, 
 import base64
 import binascii
 import contextlib
+import glob
 import json
 import os
 import secrets
+import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 
 from . import crypt, spaces
 from .cie import durable
+from .orchestration.contracts import ExecutionResult, Task
 from .orchestration.programs import _load
 from .orchestration.task_guardian import SECRETS, TYPED_AGENTS
-from .orchestration.tools import APPROVAL_SECONDS, ApprovalRequest
+from .orchestration.tools import APPROVAL_SECONDS, ApprovalRequest, ToolRefused
 from .providers import AzureProvider, ProviderConfigurationError, SpendLimit
 from .providers.azure import DEPLOYMENT, RESOURCE, Approvals
 from .providers.usage import DOLLAR, dollars
@@ -137,8 +140,9 @@ def dates(settings):
             settings.model, settings.retires, settings_path()))
     if settings.retires - now <= timedelta(days=WARN_DAYS):
         found.append("Warning: {} retires on {}.".format(settings.model, settings.retires))
-    if now - settings.prices_checked > timedelta(days=WARN_DAYS):
-        found.append("Warning: the prices were last checked on {}. Limits are only as right as "
+    # A day ahead can be right where you are. Later than that would hide an old price.
+    if not timedelta(days=-1) <= now - settings.prices_checked <= timedelta(days=WARN_DAYS):
+        found.append("Warning: the prices are marked as checked on {}. Limits are only as right as "
                      "the prices.".format(settings.prices_checked))
     return found
 
@@ -155,7 +159,8 @@ def key(resource):
             _load(key_path())["key"], validate=True)).decode("ascii"))
         if set(saved) == {"resource", "key"} and saved["resource"] == resource:
             return saved["key"]
-    except (KeyError, TypeError, ValueError, binascii.Error, crypt.CryptProblem):
+    except (KeyError, TypeError, ValueError, binascii.Error, crypt.CryptProblem,
+            ToolRefused):
         pass
     raise ProviderConfigurationError("There is no usable Azure key for this resource")
 
@@ -199,11 +204,11 @@ def set_up(ask, secret):
 
 def turn_off():
     """Delete the key. Works in every copy and without the internet. False if there was none."""
-    try:
-        os.remove(key_path())
-    except FileNotFoundError:
-        return False
-    return True
+    # If NOVA was ended while it saved one, that is there too, under a name of its own.
+    found = glob.glob(glob.escape(key_path()) + ".*.new") + [key_path()] * has_key()
+    for path in found:
+        os.remove(path)
+    return bool(found)
 
 
 # ---- use
@@ -220,6 +225,7 @@ def provider(settings, limit=None, kind=AzureProvider):
     dates(settings)
     if not has_key():
         raise CloudProblem("Azure is off: there is no key. Use --cloud setup")
+    key(settings.resource)  # so you aren't asked about something that can't be sent
     os.makedirs(spaces.home(), mode=0o700, exist_ok=True)
     return kind(
         settings.resource, settings.deployment, limit or spending(settings), Approvals(),
@@ -243,9 +249,20 @@ def where(azure, settings):
             "any country where it runs this model.".format(azure.resource, settings.model))
 
 
+def record(log, context, task_id, allowed):
+    """Keep in the task log that a person was asked, and what they said. Raises
+    TaskLogUnavailable, and then nothing may be sent."""
+    task = Task(task_id, "cloud:" + NAME, {}, {})
+    if not allowed:
+        return log.refused(task, context, True, "APPROVAL_DENIED")
+    log.finished(log.started(task, context, True, None, {"approval": "given"}),
+                 ExecutionResult(task_id, task.agent, True))
+
+
 def approve(azure, settings, messages, user, principal, task_id):
     """Show a person exactly what would be sent and what it can cost. True if they allow it.
-    Raises ProviderLimitReached, before asking, if a limit doesn't."""
+    Raises ProviderLimitReached, before asking, if a limit doesn't. An approval lasts
+    APPROVAL_SECONDS from when they were asked."""
     body = azure.body(messages)
     most = azure.most(body)
     azure.limit.check(*most)
@@ -257,10 +274,11 @@ def approve(azure, settings, messages, user, principal, task_id):
         lines += ["", "[{}]".format(message["role"])] + message["content"].split("\n")
     options = {k: v for k, v in body.items() if k != "messages"}
     lines += ["", "[settings] " + json.dumps(options, sort_keys=True)]
+    asked = time.monotonic()
     if user.approve(ApprovalRequest("cloud:" + NAME, where(azure, settings), {}, principal,
                                     task_id, tuple(lines))) is not True:
         return False
-    azure.approvals.give(azure.url, body, APPROVAL_SECONDS)
+    azure.approvals.give(azure.url, body, APPROVAL_SECONDS - (time.monotonic() - asked))
     return True
 
 

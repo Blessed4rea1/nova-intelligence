@@ -76,6 +76,24 @@ sequenceDiagram
 
 The model saw text and returned text. It never touched the file, chose the folder or saw a code. If any check fails, or you type anything else, the file stays as it was.
 
+## One request to Azure
+
+Only with `--mode azure`, or `--mode hybrid` for an agent you listed:
+
+```mermaid
+flowchart LR
+    Ask[Your request] --> Rules{Allowed copy,<br>source and agent?}
+    Rules -->|yes| Money{Within<br>every limit?}
+    Money -->|yes| You{You: exactly this<br>text, at this cost?}
+    You -->|code typed| Log[Approval and highest<br>cost written down] --> Azure[(Azure, once)]
+    Azure --> Count[Real cost<br>replaces the highest]
+    Rules -->|no| Stop[Nothing is sent,<br>here or elsewhere]
+    Money -->|no| Stop
+    You -->|anything else| Stop
+```
+
+The mode lasts for one command. A failure ends it, and no other model is tried. Guardian and the provider each check again, so a mistake in one place isn't enough to send something.
+
 ## Who decides what
 
 ```mermaid
@@ -118,6 +136,7 @@ All of it is in SQLite databases and plain files in the data folder: the current
 | `nova_cie.db` | The inquiry router's settings and tests | The same |
 | `nova_memory.db` | Notes you saved. **Not encrypted** | Your Windows account |
 | `nova_usage.db` | How much of a cloud model's limits is used | None needed |
+| `cloud.json`, `cloud-key.json` in `.nova` | Azure's settings and limits, and its key. What was spent is in `nova_usage.db` there, not in the data folder | The key: encrypted by Windows |
 | `.nova-backups` | Earlier versions of files NOVA changed | Fingerprints |
 | `nova_programs.json`, `nova_programs_reviewed.json` | MCP programs you listed, and the tools you accepted | Compared before each use |
 | `.nova` in your user folder | Dashboard sign-in, log of commands, releases, testing and production | Your Windows account |

@@ -17,6 +17,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 | **From start to finish.** NOVA runs as a program of its own, someone types into it, and the model answers over a real connection. A note, a job of several steps, a changed file, an undo, model-written tests in the real sandbox, a backup and a restore follow each other on the same data | `test_whole` |
 | **Cut short.** NOVA is killed while the model writes or while it asks, or the model stops in the middle of a job. Nothing is half done, the records are intact, and the next command works | `test_whole` |
 | **Together.** The terminal, dashboard, monitoring and backups all notice one changed record. What CIE learns is what the next request uses | `test_whole` |
+| **Azure.** NOVA runs as a program of its own against a stand-in for Azure: a question is approved and answered, NOVA is killed while Azure works, and three programs at once can't pass a limit | `test_cloud` |
 | **Attacks.** The model says whatever an attacker wants, on every command and everything the dashboard can start. Nothing happens that you did not allow | `test_attacks`, `test_attacks_page` |
 | **The demo** shows what it says, in a temporary folder that is gone afterwards, and stops if NOVA does something else | `test_demo` |
 | **A real browser** uses the dashboard | `test_page`, `test_outside` |

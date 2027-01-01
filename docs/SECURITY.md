@@ -40,6 +40,8 @@ CIE is the only part that changes anything without asking. It can change a few n
 | Notes | As you saved them, **not encrypted** | You use `--forget`. Older backups still hold them |
 | Earlier versions of changed files | As plain copies | You delete them |
 | Which agent you chose | In the router's database, without your request | You delete it |
+| What Azure cost | Counts of requests, tokens and dollars for each day | You delete `nova_usage.db`, which also resets the limits |
+| The Azure key | Encrypted for your Windows account, and in no backup | You use `--cloud off` |
 | Passwords | Only a scrambled form of the dashboard's. ALIA's isn't kept | You delete it |
 | Encrypted backups | Where you chose | You delete them. **Without the password nobody can open them** |
 
@@ -52,6 +54,17 @@ CIE is the only part that changes anything without asking. It can change a few n
 - `python -m nova_intelligence.key_check` looks for keys in the project, its whole history and NOVA's records. The tests run it, so a key that gets into the code fails them.
 - GitHub holds one Groq key for its tests. Anyone who can write to the repository could read it, so keep that list short and use two-step login.
 - NOVA recognises the common shapes of keys, not all of them.
+
+## Text that goes to Azure
+
+`--mode azure` sends text to Microsoft. For now that is only NOVA's own made-up questions.
+
+- **Where:** your own Azure resource. With a Global deployment, Microsoft may process it in any country where it runs the model.
+- **Training:** Microsoft says it doesn't train models on it.
+- **Keeping:** it isn't normally stored, but text flagged as possible abuse can be, and Microsoft's staff may read it.
+- **Never sent:** files, web pages, command results, notes, CIE's records, ALIA, earlier questions, or anything from the commercial space or from testing and production.
+
+If the key may have leaked, renew it in the Azure portal first. `--cloud off` only deletes the copy here.
 
 ## Changing NOVA
 

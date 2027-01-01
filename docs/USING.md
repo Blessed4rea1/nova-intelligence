@@ -294,4 +294,7 @@ python -m nova_intelligence --cloud off
 - **You see everything first.** NOVA shows the exact text, where it goes and the most it can cost. Nothing is sent unless you type the code.
 - **A mode lasts for one command.** `--mode hybrid` offers Azure only to the agents you list under `hybrid` in `cloud.json`. At first that is nobody.
 - **NOVA never changes model by itself.** If Azure fails, it says why and stops. Without `--mode`, nothing about Azure is even read.
+- **Limits** start at $0.30 a day, $1.00 a month and 120 requests a day. NOVA refuses a limit above $2.50 a month, and warns at 50% and 80%. Days are in UTC.
+- **To change the model,** make a new deployment, then change `deployment`, `model`, `retires`, the prices and `prices_checked` in `cloud.json`. NOVA warns 90 days before the model retires and refuses it from that day.
+- **Going back to NOVA 0.1.1** is safe: it ignores these files. It reads `--mode azure` as `--model azure`, which asks Ollama on this computer for a model of that name.
 - **The key** is encrypted for your Windows account. `--cloud off` deletes it here. Renew it in the Azure portal if anyone else may have it.

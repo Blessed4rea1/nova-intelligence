@@ -34,7 +34,8 @@ from .transport import MAX_TIMEOUT_SECONDS, post_json
 from .usage import SpendLimit
 
 AZURE_PERMISSION = "llm:azure"  # besides llm:cloud, so neither alone opens Azure
-OVERHEAD_TOKENS = 256  # what the model's own format may add. A token is at least a byte
+# What the model's own format may add, to all and to each message. A token is at least a byte.
+OVERHEAD_TOKENS, MESSAGE_TOKENS = 256, 16
 RESOURCE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}[a-z0-9]")
 DEPLOYMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 APPROVED_SECONDS = 300.0
@@ -139,7 +140,8 @@ class AzureProvider(ChatProvider):
             raise ProviderLimitReached(
                 "The text is {:,} bytes, over NOVA's limit of {:,} for one request to Azure, "
                 "so nothing was sent".format(size, self.max_input_bytes))
-        return size + OVERHEAD_TOKENS, self.max_output_tokens
+        return (size + OVERHEAD_TOKENS + MESSAGE_TOKENS * len(body["messages"]),
+                self.max_output_tokens)
 
     def _checked_key(self):
         key = self._key()

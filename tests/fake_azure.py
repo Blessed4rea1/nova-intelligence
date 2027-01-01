@@ -57,7 +57,7 @@ class FakeAzure:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         case.addCleanup(server.server_close)
         case.addCleanup(server.shutdown)
-        here = "http://127.0.0.1:{}/".format(server.server_port)
+        self.address = here = "http://127.0.0.1:{}/".format(server.server_port)
 
         def post(url, body, headers, timeout):
             self.urls.append(url)

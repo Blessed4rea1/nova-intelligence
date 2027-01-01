@@ -15,13 +15,14 @@ from nova_intelligence.providers import (AzureProvider, ProviderAnswerCutOff,
                                          ProviderLimitReached, ProviderNotApproved,
                                          ProviderProtocolError, ProviderRateLimitError,
                                          ProviderTimeoutError, SpendLimit)
-from nova_intelligence.providers.azure import OVERHEAD_TOKENS, Approvals, Tokens
+from nova_intelligence.providers.azure import (MESSAGE_TOKENS, OVERHEAD_TOKENS, Approvals,
+                                                   Tokens)
 from nova_intelligence.providers.usage import DOLLAR, Used
 from tests.fake_azure import KEY, RESOURCE, URL, FakeAzure, answer
 
 ASK = [{"role": "user", "content": "Hi"}]
 IN, OUT = 150, 600  # billionths of a dollar for a token
-MOST = (2 + OVERHEAD_TOKENS) * IN + 4096 * OUT
+MOST = (2 + OVERHEAD_TOKENS + MESSAGE_TOKENS) * IN + 4096 * OUT
 
 
 class Base(unittest.TestCase):
@@ -237,6 +238,19 @@ class TestAzure(Base):
                     self.assertEqual(self.ask(), "Hello")
                 self.assertEqual(len(self.azure.bodies) - before, 1)  # never tried again
                 self.assertEqual(self.limit.used()[::3], (count, cost))
+
+    def test_a_reply_that_breaks_off_or_is_no_http(self):
+        for reply in ((200, {"Content-Length": "900"}, b'{"choices": ['),
+                      (200, {"Transfer-Encoding": "chunked"}, b"zz")):
+            self.azure.reply, self.limit = lambda body: reply, self.limited(name=str(reply))
+            with self.subTest(reply), self.assertRaises(ProviderError):
+                self.ask()
+            self.assertEqual(self.limit.used().cost, MOST)
+
+    def test_many_short_messages_are_counted_too(self):
+        provider = self.made()
+        few, many = (provider.most(provider.body(ASK * n))[0] for n in (1, 41))
+        self.assertEqual(many - few, 40 * (2 + MESSAGE_TOKENS))
 
     def test_offline_costs_nothing_and_a_timeout_or_ctrl_c_the_most(self):
         for error, count, cost in ((ProviderConnectionError, 0, 0), (ProviderTimeoutError, 1, MOST),

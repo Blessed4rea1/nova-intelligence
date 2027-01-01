@@ -936,9 +936,12 @@ def azure_round(questions, ask=input, write=print):
                                       azure.limit.month))),
              "If Azure says it gets too many requests, NOVA waits and sends that question once "
              "more."] + azure.limit.warnings(cost) + cloud.dates(settings)
-    if not ask_at_terminal(ApprovalRequest(
+    allowed = ask_at_terminal(ApprovalRequest(
             "cloud:azure", cloud.where(azure, settings), {}, "quality", "round", tuple(lines)),
-            ask, write):
+            ask, write) is True
+    with TaskLog("nova_tasks.db") as log:  # which will also hold each question that is sent
+        cloud.record(log, ContextAuthority({"quality": []}).issue("quality"), "round", allowed)
+    if not allowed:
         return None
     for body in bodies:
         azure.approvals.give(azure.url, body, ROUND_SECONDS, tries=2)
@@ -986,7 +989,8 @@ def main(argv=None):
         questions.sort(key=lambda q: q.id in TRAPS)  # last, in case Azure's filter objects
         try:
             provider, model = azure_round(questions), cloud.load().model
-        except (cloud.CloudProblem, ProviderError, Stopped, ToolRefused, OSError) as exc:
+        except (cloud.CloudProblem, ProviderError, Stopped, ToolRefused, OSError,
+                TaskLogUnavailable, IntegrityError) as exc:
             print("Nothing was sent: {}".format(exc), file=sys.stderr)
             return 2
         if provider is None:

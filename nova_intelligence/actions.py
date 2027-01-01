@@ -88,6 +88,7 @@ HINTS = {
 }
 CLOUD_HINTS = {  # with --mode azure or hybrid. Nothing is tried again, here or elsewhere
     "PROVIDER_UNREACHABLE": "Nothing was sent. Are you online?",
+    "PROVIDER_NOT_APPROVED": "An approval lasts five minutes from when you are asked. Ask again.",
     "PROVIDER_KEY_REFUSED": "Check the key in the Azure portal, then use --cloud setup.",
     "PROVIDER_RATE_LIMITED": "Wait a minute, then ask again.",
     "PROVIDER_BUDGET_REACHED": "The limit you set in Azure is reached. NOVA won't try again.",
@@ -935,8 +936,10 @@ def run_in_azure(azure, settings, source, runtime, authority, log, task, user):
         log.refused(task, context, True, "PROVIDER_LIMIT_REACHED")
         user.say("{}.".format(exc))
         return 1
+    cloud.record(log, context, task.task_id, allowed)
     if not allowed:
-        return refused("APPROVAL_DENIED", "You didn't allow it.")
+        user.say("You didn't allow it. Nothing was sent.")
+        return 1
     user.say("Running {} in Azure...".format(task.agent))
     code = present(runtime.execute(task, context), user, CLOUD_HINTS)
     if azure.last is not None:

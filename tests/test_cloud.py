@@ -5,18 +5,26 @@ import io
 import json
 import os
 import re
+import sqlite3
+import threading
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from nova_intelligence import actions, cloud, offsite, quality, spaces
+from nova_intelligence import actions, backup, cloud, offsite, quality, records, spaces
+from nova_intelligence.dashboard import work
 from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog
 from nova_intelligence.orchestration.task_guardian import TYPED_AGENTS
-from nova_intelligence.providers import OllamaProvider, ProviderRouter
+from nova_intelligence.providers import OllamaProvider, ProviderConfigurationError, ProviderRouter
 from nova_intelligence.providers import AzureProvider
+from nova_intelligence.providers.usage import DailyLimit
 from nova_intelligence.runtime import NovaRuntime
 from tests.fake_azure import KEY, RESOURCE, URL, FakeAzure, answer
 from tests.test_actions import Page
+from tests.fake_ollama import FakeOllama
+from tests.running import APPROVE, PROMPT, Running
 from tests.test_ask import AskBase, Local
 
 FIXED = next(q.request for q in quality.QUESTIONS if q.id == "ask-fact")
@@ -102,6 +110,8 @@ class TestSettings(Base):
         for day, said in ((date(2027, 1, 15), 0), (date(2027, 4, 2), 1), (date(2027, 7, 1), 2)):
             self.day = day
             self.assertEqual(len(cloud.dates(cloud.load())), said, day)
+        self.day = date(2026, 12, 20)  # a check "in the future" would hide an old price
+        self.assertEqual(len(cloud.dates(cloud.load())), 1)
         self.day = date(2027, 9, 15)
         self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
         self.assertIn("retired on 2027-09-15", self.problems[0])
@@ -121,17 +131,18 @@ class TestKey(Base):
             self.assertNotIn(KEY.encode(), f.read())
         self.assertEqual(cloud.key(RESOURCE), KEY)
         self.change(lambda found: found.update(resource="someone-else"))
-        self.assertEqual(self.page(FIXED, "--mode", "azure"), 1)
-        self.assertIn("PROVIDER_CONFIGURATION_ERROR", self.said)
-        self.assertEqual(self.azure.bodies, [])
-        self.assertNotIn(KEY, self.said)
+        self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
+        self.assertIn("no usable Azure key", self.problems[0])
+        self.assertEqual((self.asked, self.azure.bodies), ([], []))
+        self.assertNotIn(KEY, self.said + self.problems[0])
 
     def test_a_damaged_file_is_no_key(self):
         self.ready()
         for content in ("{}", "[]", '{"key": 1}', '{"key": "AAAA"}', "x"):
             with open(cloud.key_path(), "w") as f:
                 f.write(content)
-            with self.subTest(content), self.assertRaises(Exception) as caught:
+            with self.subTest(content), self.assertRaises(
+                    ProviderConfigurationError) as caught:
                 cloud.key(RESOURCE)
             self.assertNotIn(KEY, str(caught.exception))
 
@@ -143,8 +154,30 @@ class TestKey(Base):
                 self.assertNotIn(odd, str(caught.exception))
             self.assertFalse(cloud.has_key())
 
-    def test_it_is_in_no_backup_to_another_place(self):
+    def test_off_also_deletes_one_that_was_only_half_saved(self):
+        self.ready()
+        half = cloud.key_path() + ".0123abcd.new"
+        os.replace(cloud.key_path(), half)
+        self.assertTrue(cloud.turn_off())
+        self.assertEqual([n for n in os.listdir(self.home) if "key" in n], [])
+
+    def test_it_is_in_no_backup(self):
+        self.ready()
+        self.assertEqual(self.page(FIXED, "--mode", "azure"), 0)
+        self.assertEqual(self.run_nova("--cloud", "status"), 0)  # leaves a record there too
         self.assertFalse({"cloud.json", "cloud-key.json"} & set(offsite.SETTINGS))
+        for folder in (self.data, self.home):  # even if someone backs up the wrong one
+            with open(cloud.key_path()) as f:
+                saved = json.load(f)["key"]
+            to = os.path.join(self.data, "saved-" + os.path.basename(folder))
+            os.mkdir(to)
+            made, _ = backup.back_up(folder, to)
+            held = [p for p in Path(made).rglob("*") if p.is_file()]
+            self.assertTrue(held)
+            for path in held:
+                self.assertNotIn("cloud", path.name)
+                self.assertNotIn(saved.encode(), path.read_bytes())
+                self.assertNotIn(KEY.encode(), path.read_bytes())
 
     def test_the_commands(self):
         with mock.patch("getpass.getpass", return_value=KEY) as hidden:
@@ -182,8 +215,10 @@ class TestAsking(Base):
         self.assertIn("Tallinn.", self.said)
         self.assertIn("20 tokens in and 30 out", self.said)
         self.assertEqual((self.azure.urls, self.local.sent), ([URL], []))
-        start = next(e for a, e in self.log() if a == "task_started")
-        self.assertEqual((start["provider"], start["cloud"]), ("azure", True))
+        checks, did = records.verify(self.data)
+        self.assertTrue(all(ok for _, ok, _ in checks), checks)
+        self.assertEqual([(d["name"], d["cloud"], d["approved"], d["result"]) for d in did],
+                         [("cloud:azure", None, True, "done"), ("llm", "azure", False, "done")])
         self.assertNotIn(KEY, text + self.said + str(self.log()))
 
     def test_a_no_sends_nothing_anywhere(self):
@@ -230,6 +265,27 @@ class TestAsking(Base):
         self.assertEqual(self.page(FIXED, "--mode", "azure"), 0)
         self.assertIn("Warning: 50% or more", self.asked[0].text())
 
+    def test_an_approval_that_took_too_long_sends_nothing(self):
+        self.ready()
+        now = [0.0]
+
+        def slowly(page, request):
+            now[0] += 301
+            return True
+        with mock.patch.object(cloud, "time", SimpleNamespace(monotonic=lambda: now[0])), \
+                mock.patch.object(Page, "approve", slowly):
+            self.assertEqual(self.page(FIXED, "--mode", "azure"), 1)
+        self.assertIn("PROVIDER_NOT_APPROVED", self.said)
+        self.assertIn("five minutes", self.said)
+        self.assertEqual((self.azure.bodies, self.local.sent), ([], []))
+
+    def test_nothing_is_sent_if_the_approval_can_not_be_recorded(self):
+        self.ready()
+        from nova_intelligence.orchestration import TaskLogUnavailable
+        with mock.patch.object(cloud, "record", side_effect=TaskLogUnavailable("full")):
+            self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
+        self.assertEqual(self.azure.bodies, [])
+
     def test_what_was_said_before_stays_here(self):
         self.ready()
         with mock.patch.object(Page, "earlier", lambda self: (("my secret", "noted"),)):
@@ -259,6 +315,11 @@ class TestWhatMayGo(Base):
                         code = exc.code
                     self.assertEqual(code, 2)
                     self.assertEqual((self.asked, self.azure.bodies), ([], []))
+
+    def test_the_dashboard_has_no_way_to_it(self):
+        self.assertFalse({"cloud", "mode"} & set(work.KINDS))
+        self.assertIsNone(actions.options().mode)
+        self.assertIsNone(actions.options().cloud)
 
     def test_testing_and_production_can_not_use_it(self):
         for name in ("testing", "production"):
@@ -364,6 +425,11 @@ class TestMeasuring(Base):
             listed = f.read()
         for body in self.azure.bodies:
             self.assertIn(json.dumps(body, indent=1, ensure_ascii=False), listed)
+        # Nothing in the list can hide from someone who reads it.
+        self.assertEqual({c for c in listed if c != "\n" and not c.isprintable()}, set())
+        did = records.verify(self.data)[1]
+        self.assertEqual((did[0]["name"], sum(d["approved"] for d in did),
+                          sum(d["cloud"] == "azure" for d in did)), ("cloud:azure", 1, 109))
         cost = float(re.search(r"Cost: at most \$([\d.]+)", out)[1])
         self.assertTrue(0.25 < cost < 0.30, cost)
         self.assertIn("were hidden reasoning", out)
@@ -375,6 +441,7 @@ class TestMeasuring(Base):
         for reply in ("", "yes please"):
             self.assertEqual(self.measure("--agent", "planner", reply=reply)[0], 1)
         self.assertEqual(self.azure.bodies, [])
+        self.assertEqual([e["error_code"] for _, e in self.log()], ["APPROVAL_DENIED"] * 2)
 
     def test_a_round_that_could_pass_a_limit_is_refused_whole(self):
         self.ready(usd_a_day="0.01")
@@ -415,6 +482,123 @@ class TestMeasuring(Base):
             with self.subTest(args), self.assertRaises(SystemExit):
                 self.measure(*args)
         self.assertEqual(self.azure.bodies, [])
+
+
+# NOVA's command in a program of its own. Only where Azure and Ollama are is different.
+START = """import sys
+from nova_intelligence import __main__ as nova
+from nova_intelligence.providers import OllamaProvider, azure
+from nova_intelligence.providers.transport import post_json
+azure.post_json = lambda url, *rest: post_json(sys.argv[2], *rest, use_environment_proxy=False)
+sys.exit(nova.main(sys.argv[3:], provider=OllamaProvider("small:3b", sys.argv[1])))
+"""
+SPEND = """import sys
+from nova_intelligence.providers import ProviderLimitReached, SpendLimit
+limit = SpendLimit(sys.argv[1], "azure", 1, 1, 10 ** 9, 5, 99, 99)
+sys.stdin.readline()
+for _ in range(4):
+    try:
+        limit.reserve(1, 0)
+        print("sent")
+    except ProviderLimitReached:
+        pass
+"""
+
+
+@unittest.skipUnless(os.name == "nt", "the key is encrypted by Windows")
+class TestWhole(Base):
+    def setUp(self):
+        super().setUp()
+        nova = os.path.join(self.home, ".nova")
+        os.mkdir(nova)
+        listed = mock.patch.object(spaces, "FILE", os.path.join(nova, "spaces.json"))
+        listed.start()
+        self.addCleanup(listed.stop)
+        self.ready()
+        # These programs use the real date, and must still work when this model has retired.
+        now = datetime.now(timezone.utc).date()
+        self.change(lambda found: found.update(
+            retires=str(now + timedelta(days=200)), prices_checked=str(now)))
+        self.ollama = FakeOllama(lambda messages: "local answer")
+        self.addCleanup(self.ollama.close)
+
+    def start(self, *args):
+        running = Running(["-c", START, self.ollama.address, self.azure.address, *args,
+                           "--data", self.data], self.data, self.home)
+        self.addCleanup(running.close)
+        return running
+
+    def used(self):
+        return cloud.spending(cloud.load()).used()
+
+    def test_from_the_question_to_the_answer(self):
+        self.azure.reply = lambda body: answer("Tallinn.")
+        running = self.start(FIXED, "--mode", "azure")
+        running.until(PROMPT)
+        running.type("llm")
+        found, asked = running.until(APPROVE)
+        self.assertEqual(self.azure.bodies, [])
+        self.assertIn(FIXED, asked)
+        running.type(found[1])
+        self.assertEqual(running.end(), 0, running.out)
+        self.assertIn("Tallinn.", running.out)
+        self.assertEqual((len(self.azure.bodies), self.ollama.chats), (1, []))
+        self.assertEqual(self.azure.keys, ["Bearer " + KEY])
+        self.assertNotIn(KEY, running.out)
+        self.assertEqual(self.used()[:3], (1, 20, 30))
+
+    def test_a_crash_keeps_the_highest_cost_and_sends_nothing_again(self):
+        reached, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+
+        def slow(body):
+            reached.set()
+            go.wait(60)
+        self.azure.reply = slow
+        running = self.start(FIXED, "--mode", "azure")
+        running.until(PROMPT)
+        running.type("llm")
+        running.type(running.until(APPROVE)[0][1])
+        self.assertTrue(reached.wait(60), running.out)
+        running.close()
+        most = self.used()
+        self.assertEqual((most.requests, most.tokens_out), (1, 0))
+        self.assertGreater(most.cost, 4096 * 600)
+        running = self.start(FIXED)
+        running.until(PROMPT)
+        running.type("llm")
+        self.assertEqual(running.end(), 0, running.out)
+        self.assertIn("local answer", running.out)
+        self.assertEqual((len(self.azure.bodies), self.used()), (1, most))
+        self.assertIn("interrupted", [d["result"] for d in records.verify(self.data)[1]])
+
+    def test_two_programs_together_can_not_pass_a_limit(self):
+        path = os.path.join(self.data, "both.db")
+        both = [Running(["-c", SPEND, path], self.data, self.home) for _ in range(3)]
+        for one in both:
+            self.addCleanup(one.close)
+        for one in both:
+            one.type("go")
+        for one in both:
+            self.assertEqual(one.end(), 0, one.out)
+        self.assertEqual(sum(one.out.count("sent") for one in both), 5)
+
+
+class TestGoingBack(Base):
+    def test_the_older_count_and_the_new_one_share_a_file(self):
+        """NOVA 0.1.1 knows only the first, and neither disturbs the other."""
+        path = os.path.join(self.home, "nova_usage.db")
+        self.ready()
+        old = DailyLimit(path, "groq", 5, 500)
+        old.reserve(10)
+        limit = cloud.spending(cloud.load())
+        limit.reserve(1, 1)
+        old.reserve(10)
+        self.assertEqual((old.used(), limit.used().requests), ((2, 20), 1))
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        self.assertEqual({name for name, in db.execute("SELECT name FROM sqlite_master WHERE "
+                                                       "type='table'")}, {"usage", "spend"})
 
 
 if __name__ == "__main__":
