@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import re
@@ -12,7 +13,9 @@ from urllib.parse import urlsplit
 
 from .contracts import (
     ProviderAuthenticationError,
+    ProviderBudgetReached,
     ProviderConnectionError,
+    ProviderContentRefused,
     ProviderError,
     ProviderHTTPError,
     ProviderProtocolError,
@@ -23,6 +26,7 @@ from .contracts import (
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_ERROR_BYTES = 64 * 1024
 MAX_TIMEOUT_SECONDS = 300.0
 
 
@@ -31,6 +35,16 @@ class _RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise ProviderProtocolError("Provider attempted an unexpected redirect")
+
+
+def _refused_content(error):
+    """Whether the provider's filter refused the text. Nothing else of the reply is kept."""
+    try:
+        found = json.loads(error.read(MAX_ERROR_BYTES).decode("utf-8"))
+        return found["error"]["code"] == "content_filter"
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError,
+            http.client.HTTPException):
+        return False
 
 
 def get_json(url, timeout, use_environment_proxy=True):
@@ -142,12 +156,20 @@ def post_json(url, payload, headers, timeout, use_environment_proxy=True, *, met
 
     except urllib.error.HTTPError as exc:
         status = exc.code
+        out_of_budget = status == 429 and exc.headers.get("x-ms-budget-cause") is not None
+        content = status == 400 and _refused_content(exc)
         exc.close()
 
         if status in (401, 403):
             raise ProviderAuthenticationError(
                 "Provider rejected the credentials"
             ) from None
+
+        if out_of_budget:
+            raise ProviderBudgetReached("The provider's spending limit is reached") from None
+
+        if content:
+            raise ProviderContentRefused("The provider's filter refused the text") from None
 
         if status == 429:
             raise ProviderRateLimitError("Provider rate limit reached") from None

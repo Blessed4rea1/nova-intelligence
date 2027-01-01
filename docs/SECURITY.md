@@ -23,7 +23,7 @@ Who decides what NOVA may do, what it keeps, and what to do when something goes 
 | Running a command | Picks a name from a list | Builds the command | Approve it |
 | Using an MCP program | Picks a tool and its input | Checks both | List the program, accept its tools, approve each use |
 | Saving or deleting a note | | Refuses likely passwords | Approve it |
-| Using a cloud model | | Needs a permission, and refuses notes and likely keys | Choose it in Python code, for each task |
+| Using a cloud model | | Needs a permission, and refuses notes and likely keys | Choose it for each task: Groq or NVIDIA in Python code, Azure with `--mode`, where you also approve the exact text |
 | A new setting for a router | | CIE tests it and may use or undo it | Can undo it |
 | Backups, restores, releases, schedules, access from other devices | | Checks and tries it first | Start each one yourself |
 | Changing NOVA's own code | | Tests must pass on GitHub | Merge it |
@@ -47,6 +47,7 @@ CIE is the only part that changes anything without asking. It can change a few n
 
 ## Keys and passwords
 
+- The Azure key is typed at a hidden prompt and encrypted for your Windows account, in `cloud-key.json`. Any program you run as yourself could still ask Windows to open it.
 - NOVA reads a Groq or NVIDIA key from an environment variable, sends it only to that company, and never writes it down.
 - `python -m nova_intelligence.key_check` looks for keys in the project, its whole history and NOVA's records. The tests run it, so a key that gets into the code fails them.
 - GitHub holds one Groq key for its tests. Anyone who can write to the repository could read it, so keep that list short and use two-step login.

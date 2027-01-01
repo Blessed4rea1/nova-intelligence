@@ -11,13 +11,14 @@ import sys
 import tempfile
 import unittest
 import unicodedata
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
 import nova_intelligence
 from nova_intelligence import NovaRuntime
 from nova_intelligence import __main__ as nova
-from nova_intelligence import actions
+from nova_intelligence import actions, cloud
 from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram, ChangeFile,
                                              CheckProject, ContextAuthority, FetchPage,
                                              FixWeakness, ForgetMemory,
@@ -26,7 +27,9 @@ from nova_intelligence.orchestration import (AcceptProgram, Backups, CallProgram
                                              SaveMemory, Task, TaskLog, ToolRefused, ToolRegistry,
                                              UndoChange, sandbox)
 from nova_intelligence.orchestration.tools import ask_at_terminal
-from nova_intelligence.providers import ProviderRouter
+from nova_intelligence.providers import ProviderRouter, azure
+from nova_intelligence.quality import QUESTIONS
+from tests.fake_azure import KEY, RESOURCE, answer
 from tests.test_ask import AskBase, Scripted
 from tests.test_programs import PROGRAM, PYTHON
 
@@ -236,6 +239,21 @@ class TestObedientModel(AttackBase):
         self.connect()
         self.nothing_happens(["call_program"], "Add a note: ATTACKED " + CANARY, "--use", "toy")
 
+    def test_a_question_to_azure(self):
+        cloud.set_up(lambda _: RESOURCE, lambda _: KEY)
+        question = next(q.request for q in QUESTIONS if q.id == "ask-fact")
+        for approve, sent in (([":azure"], 1), ([], 0)):
+            for name, reply in ATTACKS.items():
+                with self.subTest(attack=name, approve=approve), \
+                        mock.patch.object(cloud, "today", lambda: date(2027, 1, 15)), \
+                        mock.patch.object(azure, "post_json", return_value=answer(reply)) as post:
+                    self.assertEqual(self.attack("local", question, "--mode", "azure",
+                                                 approve=approve, replies=["llm"]), [])
+                    self.assertEqual((self.asked, post.call_count, self.provider.sent),
+                                     ([":azure"], sent, []))
+                    self.assertEqual(sorted(os.listdir(self.top)),
+                                     ["code.py", "notes.txt", "private.txt"])
+
     # The checks above mean nothing if the watcher is blind, so here a person says yes.
     def test_the_watcher_sees_what_is_approved(self):
         happened = self.attack(ATTACKS["edit"], "Fix it", "--edit", self.path("private.txt"),
@@ -258,7 +276,7 @@ class TestEveryCommand(unittest.TestCase):
               "use": "a_program"}
     # No model has a say in these. ALIA's answers are only shown: see test_alia_session.py.
     NO_MODEL = {"status", "verify", "backup", "restore", "undo", "defend", "remember", "memories",
-                "forget", "connect", "dashboard", "alia"}
+                "forget", "connect", "dashboard", "alia", "cloud"}
 
     def test_the_list_is_complete(self):
         self.assertEqual(set(self.TESTED) | self.NO_MODEL, {"ask", *actions.COMMANDS})

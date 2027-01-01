@@ -153,9 +153,13 @@ python -m nova_intelligence.cie --db new.db report
 
 ## How the measuring works
 
-`python -m nova_intelligence.quality` asks 91 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong. `--repeat 3` asks them all three times, to see if the results change.
+The set was extended on 1 January 2027 with 24 questions: eight that need several steps of reasoning, eight on choosing a tool and eight on exact JSON. It is now `7418ba86eb95`. No model has been measured on it yet, so the results above are for 91 questions.
 
-Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails.
+`python -m nova_intelligence.quality` asks 115 fixed questions and marks them with plain code. It never runs generated code. *Proved* means the answer matches an accepted right answer. *Form* means it has the properties checked, but could still be wrong. `--repeat 3` asks them all three times, to see if the results change.
+
+Add `--provider groq` to ask Groq instead, for example with `--agent planner`. It sends only the fixed questions, without the memory agent's, which Guardian keeps on this computer. It asks for your key without showing it if `GROQ_API_KEY` isn't set, and waits 12 seconds between questions to stay within the free plan. Each question to Groq is recorded in `nova_tasks.db` in the current folder, and none is sent if that fails. The free plan allows 100 requests a day, which is fewer than all the questions.
+
+`--provider azure` asks your own Azure model. It shows the highest cost and where to read every word, then asks once for the whole round.
 
 ## Earlier trials
 

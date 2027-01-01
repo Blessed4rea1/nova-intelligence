@@ -89,7 +89,13 @@ Each agent has a total time limit per task: 150 s for `llm` and the specialist a
 | `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
 | `PROVIDER_NOT_LOCAL` | Ollama would run the model on another computer, so nothing was sent |
 | `PROVIDER_UNREACHABLE` | The request never fully reached the model, so it is safe to send again |
-| `PROVIDER_LIMIT_REACHED` | The request could pass the daily limit you set, so nothing was sent |
+| `PROVIDER_LIMIT_REACHED` | The request could pass a limit you set, so nothing was sent |
+| `PROVIDER_NOT_APPROVED` | Nobody approved this exact request to Azure, so nothing was sent |
+| `PROVIDER_KEY_REFUSED` | The provider refused the key |
+| `PROVIDER_RATE_LIMITED` | The provider gets too many requests |
+| `PROVIDER_BUDGET_REACHED` | The spending limit set at the provider is reached |
+| `PROVIDER_CONTENT_REFUSED` | The provider's own filter refused the text or the answer |
+| `ANSWER_CUT_OFF` | The answer reached its token limit. Nothing of it is used |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 
 **A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
@@ -206,6 +212,7 @@ python -m nova_intelligence.cie --agent task_router report
 |---|---|
 | `GUARDIAN_PROVIDER_CHANGED` | A workflow step would use a provider the requester didn't choose, even if they hold `llm:cloud` |
 | `GUARDIAN_SECRET_TO_CLOUD` | The input seems to hold a password, API key or private key and would go to a cloud provider |
+| `GUARDIAN_SOURCE_NOT_ALLOWED` | NOVA's own code didn't mark the text as one that may go to Azure |
 | `GUARDIAN_LOCAL_ONLY` | NOVA's memories would go to a cloud provider. They never do, even for someone who holds `llm:cloud` |
 | `GUARDIAN_FAILED` | Guardian could not check the task, so it did not run |
 

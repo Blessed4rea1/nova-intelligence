@@ -12,9 +12,11 @@ python -m nova_intelligence --status | --verify
 python -m nova_intelligence --backup FOLDER | --restore BACKUP --data NEW_FOLDER
 python -m nova_intelligence --alia PATH_TO_ALIA "your question"
 python -m nova_intelligence --dashboard [--outside NAME]
+python -m nova_intelligence --cloud setup | status | off
+python -m nova_intelligence "your request" --mode azure | hybrid
 
 Suggests an agent, runs nothing until you confirm or change it, then shows the
-answer with Critic's label. It uses the local Ollama model only.
+answer with Critic's label. It uses the local Ollama model unless you say otherwise.
 
 With --read, NOVA opens the file itself, once you approve it, and Document Reader
 answers from it. Unlike --file, the file can be longer than the model can take.
@@ -57,13 +59,19 @@ password the first time. It shows what NOVA did and whether it is well, and you 
 things there. It may open files only in the folders you name with --folder. With --outside,
 your other devices can reach it too, through a connection service you run yourself. Each
 sign-in then also takes a code from an authenticator app.
+
+With --mode azure, a request goes to a paid model in your own Azure account, which you set up
+with --cloud setup. You see the exact text and its highest cost first, every time. With --mode
+hybrid, only the agents you listed do that, and the others stay local. A mode lasts for one
+command, and NOVA never changes model by itself. For now NOVA sends only its own made-up test
+questions.
 """
 
 import argparse
 import getpass
 import sys
 
-from nova_intelligence import releases, spaces
+from nova_intelligence import cloud, releases, spaces
 from nova_intelligence.actions import ALL, NEWEST, Problem, User, printable, run
 from nova_intelligence.dashboard import outside, server, signin
 from nova_intelligence.orchestration import ask_at_terminal
@@ -183,6 +191,12 @@ def main(argv=None, ask=input, provider=None):
                             "type its password at a hidden prompt")
     files.add_argument("--dashboard", action="store_true",
                        help="show NOVA in your browser, on this computer only, after you sign in")
+    files.add_argument("--cloud", choices=("setup", "status", "off"),
+                       help="save the key of your Azure resource, show what was spent, or "
+                            "delete the key")
+    parser.add_argument("--mode", choices=cloud.MODES, default=cloud.LOCAL,
+                        help="where the model for this one request runs (default: local). "
+                             "azure costs money and asks each time")
     parser.add_argument("--outside", metavar="NAME",
                         help="with --dashboard: answer your other devices at https://NAME, "
                              "which a connection service on this computer passes on. Each "

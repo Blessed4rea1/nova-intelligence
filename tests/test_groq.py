@@ -311,9 +311,15 @@ class TestMeasuring(Base):
         self.assertEqual(os.listdir(os.path.dirname(self.path)), [])
 
     def test_no_question_looks_like_a_secret(self):
-        code, out = self.run_quality()  # each passes Guardian, so each is asked
+        with mock.patch.object(quality, "GROQ_REQUESTS", 1000):
+            code, out = self.run_quality()  # each passes Guardian, so each is asked
         asked = [q for q in quality.QUESTIONS if q.agent != "memory-keeper"]
         self.assertEqual((code, self.post.call_count), (0, len(asked)), out)
+
+    def test_more_than_a_day_allows_is_refused_before_it_begins(self):
+        with self.assertRaises(SystemExit):
+            self.run_quality()
+        self.post.assert_not_called()
 
     def test_the_memory_agent_stays_local(self):
         with self.assertRaises(SystemExit):
