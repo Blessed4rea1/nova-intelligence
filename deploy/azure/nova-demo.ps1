@@ -19,7 +19,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('deploy', 'send', 'status', 'stop', 'start', 'delete')]
     [string]$Action,
     [string]$File,
-    [ValidatePattern('^[a-z0-9]+$')][string]$Location = 'uksouth',
+    [ValidatePattern('^[a-z0-9]+$')][string]$Location = 'denmarkeast',
     [ValidatePattern('^Standard_[A-Za-z0-9_]+$')][string]$Size = 'Standard_B2as_v2',
     [ValidatePattern('^([01][0-9]|2[0-3])[0-5][0-9]$')][string]$ShutdownAt = '2200'
 )
@@ -67,6 +67,15 @@ function Get-Release {
         throw "$($item.Name) is not named like a release, such as nova-0.1.0.zip."
     }
     $item
+}
+
+function Confirm-Size {
+    # Azure offers each subscription its own sizes. A limit on single zones doesn't matter here.
+    $found = Invoke-Azure vm list-skus --location $Location --size $Size --all `
+        --query "length([?name=='$Size' && !(restrictions[?type=='Location'])])" --output tsv
+    if ("$found" -notmatch '^[1-9]') {
+        throw "Azure doesn't offer $Size in $Location to this subscription. Nothing was made. Try -Size or -Location."
+    }
 }
 
 function Show-Price {
@@ -129,6 +138,7 @@ function Invoke-Deploy {
     $release = Get-Release
     $account = Invoke-Azure account show --output json | Out-String | ConvertFrom-Json
     if (Test-Group) { throw "There is a group $Name already. See: ./nova-demo.ps1 status" }
+    Confirm-Size
     Write-Host "This makes one Windows server ($Size, $Location) in the subscription '$($account.name)'."
     Show-Price
     Write-Host 'Costs go on until you run: ./nova-demo.ps1 delete'
