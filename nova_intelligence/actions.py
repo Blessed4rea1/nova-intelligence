@@ -89,7 +89,8 @@ HINTS = {
 CLOUD_HINTS = {  # with --mode azure or hybrid. Nothing is tried again, here or elsewhere
     "PROVIDER_UNREACHABLE": "Nothing was sent. Are you online?",
     "PROVIDER_NOT_APPROVED": "An approval lasts five minutes from when you are asked. Ask again.",
-    "PROVIDER_KEY_REFUSED": "Check the key in the Azure portal, then use --cloud setup.",
+    "PROVIDER_KEY_REFUSED": "Use --cloud setup to sign in again. Your account also needs a role that may "
+                            "use the model.",
     "PROVIDER_RATE_LIMITED": "Wait a minute, then ask again.",
     "PROVIDER_BUDGET_REACHED": "The limit you set in Azure is reached. NOVA won't try again.",
     "PROVIDER_CONTENT_REFUSED": "Azure decides this. NOVA didn't change the text or try again.",
@@ -879,14 +880,15 @@ def cloud_command(args, user):
         raise Problem("--cloud takes no request")
     if args.cloud == "setup":
         settings = cloud.set_up(user.ask, user.secret)
-        user.say("Saved. Only your Windows account can read the key. The limits are in {}".format(
+        user.say("Signed in until the token ends, in about an hour. Only your Windows account can "
+                 "read it. The limits are in {}".format(
             printable(cloud.settings_path())))
         user.say("NOVA still uses the local model unless you add --mode azure or --mode hybrid, "
                  "and asks before each request to {}.".format(settings.resource))
     elif args.cloud == "off":
-        user.say("The key is deleted, so NOVA can't use Azure. To stop every copy of the key, "
-                 "renew it in the Azure portal too." if cloud.turn_off() else
-                 "There was no key, so Azure was off already.")
+        user.say("The sign-in is deleted, so NOVA can't use Azure. Any other copy of the token ends "
+                 "by itself." if cloud.turn_off() else
+                 "You were not signed in, so Azure was off already.")
     else:
         for line in cloud.status():
             user.say(printable(line))

@@ -192,8 +192,8 @@ def main(argv=None, ask=input, provider=None):
     files.add_argument("--dashboard", action="store_true",
                        help="show NOVA in your browser, on this computer only, after you sign in")
     files.add_argument("--cloud", choices=("setup", "status", "off"),
-                       help="save the key of your Azure resource, show what was spent, or "
-                            "delete the key")
+                       help="sign in to your Azure resource for about an hour, show what was "
+                            "spent, or delete the sign-in")
     parser.add_argument("--mode", choices=cloud.MODES, default=cloud.LOCAL,
                         help="where the model for this one request runs (default: local). "
                              "azure costs money and asks each time")

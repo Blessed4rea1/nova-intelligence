@@ -42,7 +42,7 @@ Dotted lines are used only when you ask for them.
 | Critic | `orchestration/task_critic.py` | Marks an answer `failed` when code can prove it wrong. It never says "correct" |
 | Tools | `orchestration/tools.py` and a file for each kind | The only code that acts, and only after an approval |
 | Workflows and jobs | `orchestration/workflows.py`, `jobs.py` | Fixed orders of agents and tools, and lists of steps you accepted |
-| Azure's rules | `cloud.py` | Azure's settings, key and limits, what may be sent there, and your approval |
+| Azure's rules | `cloud.py` | Azure's settings, sign-in and limits, what may be sent there, and your approval |
 | Providers | `providers/` | Talk to Ollama, and to Azure, Groq or NVIDIA if asked |
 | Task router | `routing/` | A small word-counting classifier. It suggests an agent without asking a language model |
 | CIE | `cie/` | Tests changes to settings and keeps the proven ones |
@@ -136,7 +136,7 @@ All of it is in SQLite databases and plain files in the data folder: the current
 | `nova_cie.db` | The inquiry router's settings and tests | The same |
 | `nova_memory.db` | Notes you saved. **Not encrypted** | Your Windows account |
 | `nova_usage.db` | How much of a cloud model's limits is used | None needed |
-| `cloud.json`, `cloud-key.json` in `.nova` | Azure's settings and limits, and its key. What was spent is in `nova_usage.db` there, not in the data folder | The key: encrypted by Windows |
+| `cloud.json`, `cloud-key.json` in `.nova` | Azure's settings and limits, and your sign-in token, which ends by itself. What was spent is in `nova_usage.db` there, not in the data folder | The token: encrypted by Windows |
 | `.nova-backups` | Earlier versions of files NOVA changed | Fingerprints |
 | `nova_programs.json`, `nova_programs_reviewed.json` | MCP programs you listed, and the tools you accepted | Compared before each use |
 | `.nova` in your user folder | Dashboard sign-in, log of commands, releases, testing and production | Your Windows account |

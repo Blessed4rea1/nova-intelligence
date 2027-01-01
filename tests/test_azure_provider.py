@@ -18,7 +18,7 @@ from nova_intelligence.providers import (AzureProvider, ProviderAnswerCutOff,
 from nova_intelligence.providers.azure import (MESSAGE_TOKENS, OVERHEAD_TOKENS, Approvals,
                                                    Tokens)
 from nova_intelligence.providers.usage import DOLLAR, Used
-from tests.fake_azure import KEY, RESOURCE, URL, FakeAzure, answer
+from tests.fake_azure import API_KEY, KEY, RESOURCE, URL, FakeAzure, answer, token
 
 ASK = [{"role": "user", "content": "Hi"}]
 IN, OUT = 150, 600  # billionths of a dollar for a token
@@ -272,6 +272,23 @@ class TestAzure(Base):
         with mock.patch.object(SpendLimit, "_add", once):
             self.assertEqual(self.ask(provider), "Hello")
         self.assertEqual(self.limit.used().cost, MOST)
+
+    def test_only_a_current_token_for_a_model_is_sent(self):
+        for wrong, why in (
+                (API_KEY, "not an API key"), ("a.b.c", "not an API key"),
+                ("x.W10.y", "not an API key"), (token(aud=None), "not for Azure's AI"),
+                (token("https://management.azure.com"), "not for Azure's AI"),
+                (token("https://ai.azure.com.example"), "not for Azure's AI"),
+                (token(["https://ai.azure.com"]), "not for Azure's AI"),
+                (token(minutes=-1), "has ended"), (token(exp="never"), "has ended")):
+            with self.subTest(why), self.assertRaisesRegex(
+                    ProviderConfigurationError, why) as caught:
+                self.ask(self.made(key=lambda: wrong))
+            self.assertNotIn(wrong, "".join(traceback.format_exception(
+                type(caught.exception), caught.exception, caught.exception.__traceback__)))
+        self.assertEqual((self.azure.bodies, self.limit.used().requests), ([], 0))
+        for right in ("https://ai.azure.com/", "https://cognitiveservices.azure.com"):
+            self.assertEqual(self.ask(self.made(key=lambda: token(right))), "Hello")
 
     def test_the_key_is_in_no_error(self):
         broken = KEY[:9] + "\n" + KEY[9:]

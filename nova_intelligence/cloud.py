@@ -1,11 +1,11 @@
-"""Azure as an optional, paid model provider: its settings, its key and what may be sent there.
+"""Azure as an optional, paid model provider: its settings, your sign-in and what may be sent there.
 
 NOVA uses the local model unless a command says --mode azure or --mode hybrid. Nothing here runs
 without that, and a mode lasts for one command.
 
 cloud.json, beside spaces.json, holds what you choose: the resource, the model, its prices and
-the limits. cloud-key.json holds the key, encrypted for your Windows account, together with the
-name of the only resource it may be sent to. nova_usage.db there counts what was spent.
+the limits. cloud-key.json holds your sign-in token, which ends by itself after an hour or so,
+encrypted for your Windows account, together with the name of the only resource it may be sent to. nova_usage.db there counts what was spent.
 
 What may be sent depends on the copy of NOVA (see PLACES) and on where the text came from. That
 is decided by plain code. You then approve the exact text and its highest cost, each time.
@@ -29,7 +29,7 @@ from .orchestration.programs import _load
 from .orchestration.task_guardian import SECRETS, TYPED_AGENTS
 from .orchestration.tools import APPROVAL_SECONDS, ApprovalRequest, ToolRefused
 from .providers import AzureProvider, ProviderConfigurationError, SpendLimit
-from .providers.azure import DEPLOYMENT, RESOURCE, Approvals
+from .providers.azure import DEPLOYMENT, RESOURCE, Approvals, check_token
 from .providers.usage import DOLLAR, dollars
 
 NAME = "azure"
@@ -39,6 +39,8 @@ LOCAL, AZURE, HYBRID = MODES = ("local", "azure", "hybrid")
 PLACES = {spaces.DEVELOPMENT: ("fixed",)}
 MOST_A_MONTH = Decimal("2.50")  # dollars. cloud.json can't allow more
 WARN_DAYS = 90
+GET_TOKEN = ("az account get-access-token --resource https://ai.azure.com "
+             "--query accessToken --output tsv")
 SHAPE = {
     "resource": str, "deployment": str, "model": str, "retires": str, "prices_checked": str,
     "usd_per_million_tokens": {"input": str, "output": str},
@@ -147,22 +149,26 @@ def dates(settings):
     return found
 
 
-# ---- the key
+# ---- the sign-in token, called a key where it is used as one
 def has_key():
     return os.path.lexists(key_path())
 
 
 def key(resource):
-    """The key, if it was saved for this resource."""
+    """The token, if it was saved for this resource and hasn't ended."""
+    found = None
     try:
         saved = json.loads(crypt.unprotect(base64.b64decode(
             _load(key_path())["key"], validate=True)).decode("ascii"))
         if set(saved) == {"resource", "key"} and saved["resource"] == resource:
-            return saved["key"]
+            found = saved["key"]
     except (KeyError, TypeError, ValueError, binascii.Error, crypt.CryptProblem,
             ToolRefused):
         pass
-    raise ProviderConfigurationError("There is no usable Azure key for this resource")
+    if not isinstance(found, str):
+        raise ProviderConfigurationError("There is no usable Azure sign-in for this resource")
+    check_token(found)
+    return found
 
 
 def _save(path, found):
@@ -183,7 +189,7 @@ def _here():
 
 
 def set_up(ask, secret):
-    """Write cloud.json if there is none, and save the key. Return the settings."""
+    """Write cloud.json if there is none, and save the token. Return the settings."""
     _here()
     if not _load(settings_path()):
         resource = ask("The name of your Azure resource: ").strip().lower()
@@ -192,10 +198,14 @@ def set_up(ask, secret):
                                "without https:// or .openai.azure.com")
         _save(settings_path(), {"resource": resource, **NEW})
     settings = load()
-    given = secret("The key of {} (hidden): ".format(settings.resource)).strip()
-    shape = SECRETS.fullmatch(given)
-    if not shape or "JQQJ9" not in given:
-        raise CloudProblem("that is not a key in the shape NOVA knows, so its own searches for "
+    given = secret("A sign-in token for {} (hidden): ".format(settings.resource)).strip()
+    try:
+        check_token(given)
+    except ProviderConfigurationError as exc:
+        raise CloudProblem("{}. It was not saved. Get one with: {}".format(
+            str(exc).split(". ")[0], GET_TOKEN)) from None
+    if not SECRETS.match(given) or not given.isascii() or any(c.isspace() for c in given):
+        raise CloudProblem("that token is not in the shape NOVA knows, so its own searches for "
                            "leaked keys would miss it. It was not saved")
     _save(key_path(), {"key": base64.b64encode(crypt.protect(json.dumps(
         {"resource": settings.resource, "key": given}).encode("ascii"))).decode("ascii")})
@@ -203,7 +213,7 @@ def set_up(ask, secret):
 
 
 def turn_off():
-    """Delete the key. Works in every copy and without the internet. False if there was none."""
+    """Delete the token. Works in every copy and without the internet. False if there was none."""
     # If NOVA was ended while it saved one, that is there too, under a name of its own.
     found = glob.glob(glob.escape(key_path()) + ".*.new") + [key_path()] * has_key()
     for path in found:
@@ -224,7 +234,7 @@ def provider(settings, limit=None, kind=AzureProvider):
     _here()
     dates(settings)
     if not has_key():
-        raise CloudProblem("Azure is off: there is no key. Use --cloud setup")
+        raise CloudProblem("Azure is off: you are not signed in. Use --cloud setup")
     key(settings.resource)  # so you aren't asked about something that can't be sent
     os.makedirs(spaces.home(), mode=0o700, exist_ok=True)
     return kind(
@@ -282,8 +292,18 @@ def approve(azure, settings, messages, user, principal, task_id):
     return True
 
 
+def signed_in(resource):
+    if not has_key():
+        return "off, because you are not signed in"
+    try:
+        key(resource)
+    except ProviderConfigurationError:
+        return "off, because the sign-in has ended or can't be used"
+    return "signed in"
+
+
 def status():
-    """What --cloud status shows, without the key."""
+    """What --cloud status shows, without the token."""
     lines = []
     try:
         settings = load()
@@ -291,7 +311,7 @@ def status():
         return ["Azure: {}.".format(exc)]
     lines.append("Azure: {}, model {}, {}.".format(
         settings.resource, settings.model,
-        "the key is saved" if has_key() else "off, because there is no key"))
+        signed_in(settings.resource)))
     limit = spending(settings)
     used = limit.used()
     lines.append("Today: {} of {} requests, {} of {}.".format(

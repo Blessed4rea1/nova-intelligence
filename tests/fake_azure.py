@@ -1,14 +1,27 @@
 """A stand-in for Azure. It answers over a real connection on this computer, so NOVA's own
 sending, reading and error handling are tried, and it costs nothing."""
+import base64
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from nova_intelligence.providers import azure
 from nova_intelligence.providers.transport import post_json
 
-KEY = "k3Y" * 15 + "JQQJ9" + "9Zx" * 9  # made up
+API_KEY = "k3Y" * 15 + "JQQJ9" + "9Zx" * 9  # made up, and refused
+
+
+def token(audience="https://ai.azure.com", minutes=600, **claims):
+    """A made-up sign-in token. Nobody signed it, and only its shape is real."""
+    def part(found):
+        return base64.urlsafe_b64encode(json.dumps(found).encode()).decode().rstrip("=")
+    return ".".join((part({"typ": "JWT", "alg": "none"}), part(
+        {"aud": audience, "exp": int(time.time()) + minutes * 60, **claims}), "bWFkZS11cA"))
+
+
+KEY = token()
 RESOURCE = "made-up-resource"
 URL = "https://{}.openai.azure.com/openai/v1/chat/completions".format(RESOURCE)
 

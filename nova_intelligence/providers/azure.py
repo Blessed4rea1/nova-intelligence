@@ -1,12 +1,13 @@
 """Chat provider for one model deployment in the user's own Azure account.
 
 It costs money and sends text to Microsoft, so three things can't be left out: a limit on what
-it may spend, the approval of a person for each exact request, and a key. It sends nothing
-without all three.
+it may spend, the approval of a person for each exact request, and a sign-in token. It sends
+nothing without all three. It takes no API key, because one works until somebody renews it.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -43,7 +44,26 @@ LARGEST_COUNT = 10_000_000  # a larger number of tokens is no count
 OPTIONS = {"temperature": lambda v: type(v) in (int, float) and 0 <= v <= 2,
            "reasoning_effort": lambda v: v in ("low", "medium", "high")}
 
+# What a token may be for. Azure's own command gives one that manages the whole account unless
+# it is told otherwise, and that one must never go to a model.
+AUDIENCES = ("https://ai.azure.com", "https://cognitiveservices.azure.com")
+
 Tokens = namedtuple("Tokens", "input output reasoning")
+
+
+def check_token(token: str) -> None:
+    """Refuse what must not be sent. Azure checks the signature, and this doesn't."""
+    try:
+        _head, body, _signature = token.split(".")
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        audience, ends = claims["aud"], claims["exp"]
+    except (ValueError, LookupError, TypeError, RecursionError):
+        raise ProviderConfigurationError(
+            "Azure needs a sign-in token here, not an API key") from None
+    if not isinstance(audience, str) or audience.rstrip("/") not in AUDIENCES:
+        raise ProviderConfigurationError("This sign-in token is not for Azure's AI services")
+    if type(ends) is not int or ends <= time.time():
+        raise ProviderConfigurationError("The Azure sign-in has ended. Use --cloud setup")
 
 
 class Approvals:
@@ -81,7 +101,7 @@ class Approvals:
 class AzureProvider(ChatProvider):
     """One deployment, through Azure's Chat Completions.
 
-    The address is made from the resource's name, so the key can't be sent anywhere else.
+    The address is made from the resource's name, so the token can't be sent anywhere else.
     """
 
     REQUIRED_PERMISSIONS = frozenset({"llm:cloud", AZURE_PERMISSION})
@@ -107,7 +127,7 @@ class AzureProvider(ChatProvider):
         if not isinstance(approvals, Approvals):
             raise ProviderConfigurationError("Azure needs Approvals")
         if not callable(key):
-            raise ProviderConfigurationError("Azure needs a way to read its key")
+            raise ProviderConfigurationError("Azure needs a way to read its sign-in token")
         for most in (max_input_bytes, max_output_tokens):
             if type(most) is not int or most < 1:
                 raise ProviderConfigurationError("The most of a request must be a positive number")
@@ -147,7 +167,8 @@ class AzureProvider(ChatProvider):
         key = self._key()
         # Python's own error for a header it can't send would hold the whole key.
         if not isinstance(key, str) or not re.fullmatch(r"[!-~]+", key):
-            raise ProviderConfigurationError("There is no usable Azure key. Set it up again")
+            raise ProviderConfigurationError("There is no usable Azure sign-in. Use --cloud setup")
+        check_token(key)
         return key
 
     def chat(self, messages: Sequence[Mapping[str, Any]]) -> str:
