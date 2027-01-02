@@ -177,6 +177,15 @@ class TestAzure(Base):
         self.assertEqual(provider.last, Tokens(20, 30, 10))
         self.assertEqual(self.limit.used()[:4], (1, 20, 30, 20 * IN + 30 * OUT))
 
+    def test_hidden_reasoning_is_counted_where_gpt_oss_puts_it(self):
+        found = answer()
+        found["usage"] = {"prompt_tokens": 74, "completion_tokens": 34, "total_tokens": 108,
+                          "reasoning_tokens": 18, "audio_prompt_tokens": 0}
+        self.azure.reply = lambda body: found
+        provider = self.made()
+        self.ask(provider)
+        self.assertEqual(provider.last, Tokens(74, 34, 18))
+
     def test_nothing_is_sent_without_an_approval_for_exactly_this(self):
         provider = self.made()
         with self.assertRaises(ProviderNotApproved):

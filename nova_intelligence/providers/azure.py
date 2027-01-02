@@ -215,5 +215,6 @@ def _tokens(usage) -> Optional[Tokens]:
     if not count(sent) or not count(answered) or not sent:
         return None
     details = usage.get("completion_tokens_details")
-    hidden = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    # OpenAI's models put it in the details. gpt-oss-120b, seen on 2 January 2027, beside them.
+    hidden = (details if isinstance(details, dict) else usage).get("reasoning_tokens")
     return Tokens(sent, answered, hidden if count(hidden) else None)
