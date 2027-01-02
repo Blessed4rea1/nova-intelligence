@@ -7,7 +7,7 @@ This makes one Windows server, installs NOVA on it, and lets you show the dashbo
 **Not tried in Azure yet.** The scripts are tested with a stand-in for Azure, and the installation on real Windows. Expect the first real run to need attention, and delete the demo if something looks wrong.
 
 ## What it costs
-Checked in December 2026 for UK South, in pounds, before any VAT. Student credit pays for it first. The script looks up the server's price again and asks before it makes anything.
+Checked in December 2026 for UK South, in pounds, before any VAT. The script uses Denmark East unless you say otherwise, and on 1 January 2027 Azure's price list had no price for this server there. Look it up in the [calculator](https://azure.microsoft.com/pricing/calculator) first. Student credit pays for it first. The script looks up the server's price again and asks before it makes anything.
 
 | Part | While it runs | While it is stopped |
 |---|---|---|
@@ -35,7 +35,7 @@ A demo of one day costs about £2. A forgotten one costs about £63 a month.
 
 It shows the subscription and the price, and makes nothing until you type `yes`. Azure then asks you to choose a password for the server's account, `novademo`. Don't use one you use elsewhere. It takes about ten minutes.
 
-If Azure refuses the size, your subscription may not offer it there. Delete what was made, and try another with `-Size` or `-Location`. Choose a **Windows** size with at least 4 GB.
+It first checks that your subscription offers that size in that region, and stops before making anything if not. Then try another with `-Size` or `-Location`. Azure for Students also allows only a few regions, which the script doesn't check. If Azure refuses the region, delete what was made. Choose a **Windows** size with at least 4 GB.
 
 ## Show it
 1. In the portal, open the server `nova-demo`, then **Connect**, then **Bastion**. Sign in as `novademo`. The desktop opens in your browser.

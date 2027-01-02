@@ -37,6 +37,7 @@ function global:az {
         '^account show .*--query id' { '0a1b2c3d-0000-1111-2222-333344445555' }
         '^account show .*json' { '{', '"name": "Made-up subscription"', '}' }
         '^network nsg rule list' { $Set.open }
+        '^vm list-skus' { $Set.sizes }
         'generate-sas' { 'sv=1&sp=r&sig=a%2Bb%3D' }
         'get-instance-view' { $Set.power }
         '^resource list' { 'nova-demo  a server' }
@@ -93,7 +94,7 @@ class TestDemo(unittest.TestCase):
             args["File"] = str(file or self.zip)
         (self.top / "set.json").write_text(json.dumps({
             "typed": list(typed), "exists": action != "deploy", "tag": "made-by-nova-demo",
-            "open": "0", "power": "VM deallocated", "took": True, "fails": None, "stays": False,
+            "open": "0", "sizes": "1", "power": "VM deallocated", "took": True, "fails": None, "stays": False,
             "offline": False, **given, "args": args}))
         text = STAND_IN.replace("@FOLDER@", str(self.top)).replace(
             "@SCRIPT@", str(FOLDER / "nova-demo.ps1"))
@@ -104,7 +105,7 @@ class TestDemo(unittest.TestCase):
             encoding="utf-8-sig").splitlines()] if calls.exists() else []
         self.assertEqual(got, code, self.out)
         self.changed = [" ".join(call[:3]) for call in self.calls if call[1] not in (
-            "exists", "show", "list", "get-instance-view") and call[:2] != ["network", "nsg"]]
+            "exists", "show", "list", "list-skus", "get-instance-view") and call[:2] != ["network", "nsg"]]
 
     def call(self, *start):
         found = [call for call in self.calls if call[:len(start)] == list(start)]
@@ -127,7 +128,7 @@ class TestDemo(unittest.TestCase):
         made = self.call("vm", "create")
         self.assertEqual([self.value(made, n) for n in (
             "--nsg-rule", "--size", "--location", "--os-disk-delete-option", "--security-type")],
-            ["NONE", "Standard_B2as_v2", "uksouth", "Delete", "TrustedLaunch"])
+            ["NONE", "Standard_B2as_v2", "denmarkeast", "Delete", "TrustedLaunch"])
         self.assertFalse([word for call in self.calls for word in call if "password" in word
                           and word not in ("password",)])  # Azure asks for it itself
         self.assertEqual(self.value(self.call("vm", "auto-shutdown"), "--time"), "2200")
@@ -137,6 +138,16 @@ class TestDemo(unittest.TestCase):
         for call in self.calls:
             if "--resource-group" in call:
                 self.assertEqual(self.value(call, "--resource-group"), "nova-demo")
+
+    def test_a_size_that_is_not_offered_makes_nothing(self):
+        for sizes in ("0", "", None):
+            with self.subTest(sizes):
+                self.demo("deploy", code=3, typed=["yes"], sizes=sizes,
+                          args={"Location": "germanywestcentral"})
+                self.assertEqual(self.changed, [])
+                self.assertIn("in germanywestcentral to this subscription. Nothing was made", self.out)
+        self.demo("deploy", code=3, typed=["yes"], fails="^vm list-skus")
+        self.assertEqual(self.changed, [])
 
     def test_how_the_release_is_sent(self):
         self.demo("send")
