@@ -41,7 +41,7 @@ CIE is the only part that changes anything without asking. It can change a few n
 | Earlier versions of changed files | As plain copies | You delete them |
 | Which agent you chose | In the router's database, without your request | You delete it |
 | What Azure cost | Counts of requests, tokens and dollars for each day | You delete `nova_usage.db`, which also resets the limits |
-| The Azure key | Encrypted for your Windows account, and in no backup | You use `--cloud off` |
+| The Azure sign-in | Encrypted for your Windows account, and in no backup | It ends after an hour or so, or you use `--cloud off` |
 | Passwords | Only a scrambled form of the dashboard's. ALIA's isn't kept | You delete it |
 | Encrypted backups | Where you chose | You delete them. **Without the password nobody can open them** |
 
@@ -49,7 +49,7 @@ CIE is the only part that changes anything without asking. It can change a few n
 
 ## Keys and passwords
 
-- The Azure key is typed at a hidden prompt and encrypted for your Windows account, in `cloud-key.json`. Any program you run as yourself could still ask Windows to open it.
+- NOVA takes no API key for Azure, only a sign-in token that ends by itself after an hour or so. It is pasted at a hidden prompt and encrypted for your Windows account, in `cloud-key.json`. Until it ends, any program you run as yourself could still ask Windows to open it.
 - NOVA reads a Groq or NVIDIA key from an environment variable, sends it only to that company, and never writes it down.
 - `python -m nova_intelligence.key_check` looks for keys in the project, its whole history and NOVA's records. The tests run it, so a key that gets into the code fails them.
 - GitHub holds one Groq key for its tests. Anyone who can write to the repository could read it, so keep that list short and use two-step login.
@@ -64,7 +64,7 @@ CIE is the only part that changes anything without asking. It can change a few n
 - **Keeping:** it isn't normally stored, but text flagged as possible abuse can be, and Microsoft's staff may read it.
 - **Never sent:** files, web pages, command results, notes, CIE's records, ALIA, earlier questions, or anything from the commercial space or from testing and production.
 
-If the key may have leaked, renew it in the Azure portal first. `--cloud off` only deletes the copy here.
+If the token may have leaked, sign out everywhere in your Microsoft account. It can still work until it ends. `--cloud off` only deletes the copy here.
 
 ## Changing NOVA
 

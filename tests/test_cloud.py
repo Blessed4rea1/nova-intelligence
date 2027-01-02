@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -21,7 +22,7 @@ from nova_intelligence.providers import OllamaProvider, ProviderConfigurationErr
 from nova_intelligence.providers import AzureProvider
 from nova_intelligence.providers.usage import DailyLimit
 from nova_intelligence.runtime import NovaRuntime
-from tests.fake_azure import KEY, RESOURCE, URL, FakeAzure, answer
+from tests.fake_azure import API_KEY, KEY, RESOURCE, URL, FakeAzure, answer, token
 from tests.test_actions import Page
 from tests.fake_ollama import FakeOllama
 from tests.running import APPROVE, PROMPT, Running
@@ -132,7 +133,7 @@ class TestKey(Base):
         self.assertEqual(cloud.key(RESOURCE), KEY)
         self.change(lambda found: found.update(resource="someone-else"))
         self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
-        self.assertIn("no usable Azure key", self.problems[0])
+        self.assertIn("no usable Azure sign-in", self.problems[0])
         self.assertEqual((self.asked, self.azure.bodies), ([], []))
         self.assertNotIn(KEY, self.said + self.problems[0])
 
@@ -147,12 +148,30 @@ class TestKey(Base):
             self.assertNotIn(KEY, str(caught.exception))
 
     def test_a_key_our_own_search_would_miss_is_not_saved(self):
-        for odd in ("", "0123456789abcdef" * 2, KEY[:20], KEY + " x", "sk-" + "a" * 40):
+        for odd in ("", "0123456789abcdef" * 2, KEY[:20], KEY + " x", "sk-" + "a" * 40, API_KEY,
+                    token("https://management.azure.com"), token(minutes=-1)):
             with self.subTest(odd), self.assertRaises(cloud.CloudProblem) as caught:
                 cloud.set_up(lambda _: RESOURCE, lambda _: odd)
             if odd:
                 self.assertNotIn(odd, str(caught.exception))
             self.assertFalse(cloud.has_key())
+
+    def test_once_the_sign_in_ends_nothing_is_asked_or_sent(self):
+        self.ready()
+        with mock.patch("nova_intelligence.providers.azure.time.time",
+                        return_value=time.time() + 11 * 3600):
+            self.assertIn("the sign-in has ended", cloud.status()[0])
+            self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
+        self.assertIn("sign-in has ended", self.problems[0])
+        self.assertEqual((self.asked, self.azure.bodies, self.local.sent), ([], [], []))
+
+    def test_an_api_key_saved_before_is_not_used(self):
+        self.ready()
+        with mock.patch.object(cloud, "check_token"):
+            cloud.set_up(lambda _: RESOURCE, lambda _: ("eyJ" + "x" * 10 + ".") * 2 + API_KEY)
+        self.assertEqual(self.page(FIXED, "--mode", "azure"), 2)
+        self.assertIn("not an API key", self.problems[0])
+        self.assertEqual((self.asked, self.azure.bodies), ([], []))
 
     def test_off_also_deletes_one_that_was_only_half_saved(self):
         self.ready()
@@ -187,7 +206,7 @@ class TestKey(Base):
         self.assertEqual(self.run_nova("--cloud", "status"), 0)
         shown += self.out + self.err
         self.assertIn("$0.0000 of $1.0000", self.out)
-        self.assertIn("the key is saved", self.out)
+        self.assertIn("signed in", self.out)
         for _ in range(2):  # also if there is nothing to delete
             self.assertEqual(self.run_nova("--cloud", "off"), 0)
             shown += self.out + self.err

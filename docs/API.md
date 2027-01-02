@@ -149,7 +149,7 @@ Use the command's [`--mode`](USING.md#use-your-own-azure-model). `cloud.py` join
 |---|---|
 | `SpendLimit` | Counts the most a request can cost before it is sent. Limits money for a day and a month, requests for a day, and tokens for a session |
 | `Approvals` | Holds a fingerprint of each exact request a person approved. `chat` refuses anything else with `PROVIDER_NOT_APPROVED` |
-| `key` | A function that returns the key when it is needed |
+| `key` | A function that returns the sign-in token when it is needed. An API key, an ended token or one for another service is refused before anything is sent |
 
 - **Permissions:** `llm:cloud` and `llm:azure`. Guardian also wants `"source": "fixed"` or `"typed"` in the task's metadata, which only NOVA's own code should set.
 - **No workflow can use it,** because a workflow's steps carry no source.

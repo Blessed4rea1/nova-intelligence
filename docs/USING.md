@@ -284,6 +284,8 @@ This looks for keys and passwords in the current Git project, with all its histo
 This is not ready for real use. It has been tried only with a stand-in for Azure, works only in the development copy, and sends only NOVA's own made-up test questions.
 
 ```powershell
+az login
+az account get-access-token --resource https://ai.azure.com --query accessToken --output tsv | Set-Clipboard
 python -m nova_intelligence --cloud setup
 python -m nova_intelligence --cloud status
 python -m nova_intelligence "What is the capital of Estonia?" --mode azure
@@ -297,4 +299,4 @@ python -m nova_intelligence --cloud off
 - **Limits** start at $0.30 a day, $1.00 a month and 120 requests a day. NOVA refuses a limit above $2.50 a month, and warns at 50% and 80%. Days are in UTC.
 - **To change the model,** make a new deployment, then change `deployment`, `model`, `retires`, the prices and `prices_checked` in `cloud.json`. NOVA warns 90 days before the model retires and refuses it from that day.
 - **Going back to NOVA 0.1.1** is safe: it ignores these files. It reads `--mode azure` as `--model azure`, which asks Ollama on this computer for a model of that name.
-- **The key** is encrypted for your Windows account. `--cloud off` deletes it here. Renew it in the Azure portal if anyone else may have it.
+- **You sign in for about an hour.** `az`, Microsoft's Azure command line, copies a token and `--cloud setup` asks you to paste it. NOVA encrypts it for your Windows account and refuses API keys, so you can switch keys off in Azure. Repeat the lines above when it ends. `--cloud off` deletes it sooner.
