@@ -1,11 +1,17 @@
 ﻿"""LLM-backed specialist agent using NOVA's shared provider router."""
 
 from nova_intelligence.providers import (
+    ProviderAnswerCutOff,
+    ProviderAuthenticationError,
+    ProviderBudgetReached,
     ProviderConfigurationError,
     ProviderConnectionError,
+    ProviderContentRefused,
     ProviderError,
     ProviderLimitReached,
+    ProviderNotApproved,
     ProviderNotLocalError,
+    ProviderRateLimitError,
     ProviderRouter,
     ProviderTimeoutError,
     validate_messages,
@@ -14,6 +20,21 @@ from nova_intelligence.providers.router import CLOUD_PERMISSION
 
 from .agent import Agent
 from .contracts import ExecutionContext, ExecutionResult, Task
+
+
+# Failures that need nothing but a name of their own. The first that fits is used.
+FAILURES = (
+    (ProviderAuthenticationError, "PROVIDER_KEY_REFUSED", "The provider refused NOVA's key"),
+    (ProviderRateLimitError, "PROVIDER_RATE_LIMITED", "The provider gets too many requests"),
+    (ProviderBudgetReached, "PROVIDER_BUDGET_REACHED",
+     "The spending limit set at the provider is reached"),
+    (ProviderContentRefused, "PROVIDER_CONTENT_REFUSED",
+     "The provider's own filter refused the text or the answer"),
+    (ProviderNotApproved, "PROVIDER_NOT_APPROVED",
+     "Nobody approved this exact request, so nothing was sent"),
+    (ProviderAnswerCutOff, "ANSWER_CUT_OFF", "The answer was cut off at the token limit"),
+    (ProviderError, "PROVIDER_REQUEST_FAILED", "The language model request failed"),
+)
 
 
 class InputTooLong(ValueError):
@@ -172,13 +193,14 @@ class LLMAgent(Agent):
                 error_code="PROVIDER_UNREACHABLE",
                 error_message="The language model could not be reached",
             )
-        except ProviderError:
+        except ProviderError as exc:
+            code, message = next(found for kind, *found in FAILURES if isinstance(exc, kind))
             return ExecutionResult(
                 task_id=task.task_id,
                 agent=self.NAME,
                 success=False,
-                error_code="PROVIDER_REQUEST_FAILED",
-                error_message="The language model request failed",
+                error_code=code,
+                error_message=message,
             )
 
         if not isinstance(response, str) or not response.strip():

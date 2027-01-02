@@ -14,7 +14,8 @@ import uuid
 from collections import Counter
 from types import SimpleNamespace
 
-from nova_intelligence import backup, command_log, health, records, releases, spaces
+from nova_intelligence import (backup, cloud, command_log, health, records, releases,
+                               spaces)
 from nova_intelligence.alia.client import ALIAAuthenticationError, ALIAClientError
 from nova_intelligence.alia.sandbox import DEFAULT_MODEL
 from nova_intelligence.alia.session import ALIASession, sandbox_manager
@@ -35,7 +36,8 @@ from nova_intelligence.orchestration.workflows import (ConnectProgram, EditDocum
                                                        ListMemories, Operate, ReadDocument,
                                                        ReadPage, Recall, Remember, TestCode,
                                                        UndoEdit, UseProgram)
-from nova_intelligence.providers import ProviderError, ProviderRouter
+from nova_intelligence.orchestration.task_guardian import TaskGuardian
+from nova_intelligence.providers import ProviderError, ProviderLimitReached, ProviderRouter
 from nova_intelligence.routing import AgentRouter, TaskRouter
 from nova_intelligence.runtime import NovaRuntime
 
@@ -83,6 +85,18 @@ HINTS = {
                       "That counts the request and the file.".format(
                           EditorAgent.MAX_INPUT_BYTES, TesterAgent.MAX_INPUT_BYTES,
                           MAX_INPUT_BYTES),
+}
+CLOUD_HINTS = {  # with --mode azure or hybrid. Nothing is tried again, here or elsewhere
+    "PROVIDER_UNREACHABLE": "Nothing was sent. Are you online?",
+    "PROVIDER_NOT_APPROVED": "An approval lasts five minutes from when you are asked. Ask again.",
+    "PROVIDER_KEY_REFUSED": "Check the key in the Azure portal, then use --cloud setup.",
+    "PROVIDER_RATE_LIMITED": "Wait a minute, then ask again.",
+    "PROVIDER_BUDGET_REACHED": "The limit you set in Azure is reached. NOVA won't try again.",
+    "PROVIDER_CONTENT_REFUSED": "Azure decides this. NOVA didn't change the text or try again.",
+    "PROVIDER_TIMEOUT": "It was not tried again. Its highest cost stays counted.",
+    "TASK_TIMEOUT": "It was not tried again. Its highest cost stays counted.",
+    "PROVIDER_REQUEST_FAILED": "It was not tried again. Its highest cost stays counted.",
+    "INPUT_TOO_LONG": HINTS["INPUT_TOO_LONG"],
 }
 
 
@@ -244,11 +258,11 @@ def printable(text):
                    or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co"))
 
 
-def present(result, user):
+def present(result, user, hints=HINTS):
     if not result.success:
         user.say("Not done: {} ({})".format(printable(result.error_message), result.error_code))
-        if result.error_code in HINTS:
-            user.say(HINTS[result.error_code])
+        if result.error_code in hints:
+            user.say(hints[result.error_code])
         return 1
     user.say("\nAnswer from {} in {:.0f} s\n\n{}\n".format(
         result.agent, result.duration_ms / 1000, printable(result.output["response"]).strip()))
@@ -859,15 +873,96 @@ def restore_backup(args, user):
     return 0
 
 
+def cloud_command(args, user):
+    """--cloud setup, status or off."""
+    if args.request is not None:
+        raise Problem("--cloud takes no request")
+    if args.cloud == "setup":
+        settings = cloud.set_up(user.ask, user.secret)
+        user.say("Saved. Only your Windows account can read the key. The limits are in {}".format(
+            printable(cloud.settings_path())))
+        user.say("NOVA still uses the local model unless you add --mode azure or --mode hybrid, "
+                 "and asks before each request to {}.".format(settings.resource))
+    elif args.cloud == "off":
+        user.say("The key is deleted, so NOVA can't use Azure. To stop every copy of the key, "
+                 "renew it in the Azure portal too." if cloud.turn_off() else
+                 "There was no key, so Azure was off already.")
+    else:
+        for line in cloud.status():
+            user.say(printable(line))
+    return 0
+
+
+def check_mode(args):
+    """Only a plain request may use another mode. Everything else works with local data."""
+    given = [name for name in COMMANDS
+             if getattr(args, name) is not None and getattr(args, name) is not False]
+    if given:
+        raise Problem("--mode {} works only with a plain request, not with --{}".format(
+            args.mode, given[0]))
+    if args.file is not None:
+        raise Problem("files don't go to Azure, so leave out --file")
+    if args.space == "commercial":
+        raise Problem("nothing from the commercial space goes to Azure. The student offer "
+                      "doesn't allow commercial work")
+
+
+def fixed_requests():
+    """NOVA's own made-up test questions that are a request and nothing more."""
+    from nova_intelligence.quality import QUESTIONS
+    return {q.request for q in QUESTIONS if q.material is None}
+
+
+def run_in_azure(azure, settings, source, runtime, authority, log, task, user):
+    """Check, ask and send once. Never tries again and never changes to another model."""
+    task = Task(task.task_id, task.agent, {**task.input, "provider": cloud.NAME},
+                {"source": source})
+    agent, context = runtime.registry.resolve(task.agent), authority.issue(USER)
+
+    def refused(code, text):
+        log.refused(task, context, True, code)
+        user.say("{} Nothing was sent.".format(text))
+        return 1
+
+    found = TaskGuardian().check(agent, task)  # before you read it, and again when it runs
+    if found:
+        return refused(found[0], found[1] + ".")
+    try:
+        allowed = cloud.approve(azure, settings, agent.build_messages(task.input), user, USER,
+                                task.task_id)
+    except ValueError:
+        return refused("INPUT_TOO_LONG", "The request is too long for this agent.")
+    except ProviderLimitReached as exc:
+        log.refused(task, context, True, "PROVIDER_LIMIT_REACHED")
+        user.say("{}.".format(exc))
+        return 1
+    cloud.record(log, context, task.task_id, allowed)
+    if not allowed:
+        user.say("You didn't allow it. Nothing was sent.")
+        return 1
+    user.say("Running {} in Azure...".format(task.agent))
+    code = present(runtime.execute(task, context), user, CLOUD_HINTS)
+    if azure.last is not None:
+        user.say("Azure counted {:,} tokens in and {:,} out, which costs about {}.".format(
+            azure.last.input, azure.last.output,
+            cloud.dollars(azure.limit.cost(azure.last.input, azure.last.output))))
+    for line in azure.limit.warnings():
+        user.say(line)
+    return code
+
+
 # What the record of a refused command calls it. Any other is "ask".
 COMMANDS = ("status", "verify", "backup", "restore", "alia", "read", "edit", "undo", "defend",
             "test", "operate", "web", "remember", "memories", "forget", "recall", "connect",
-            "use", "do", "dashboard")
+            "use", "do", "dashboard", "cloud")
 
 
 def handle(args, user, provider):
     if args.outside is not None and not args.dashboard:
         raise Problem("--outside belongs to --dashboard")
+    remote = args.mode not in (None, cloud.LOCAL)
+    if remote:
+        check_mode(args)
     if args.defend is not None:  # the folder you name is the only one it may look in
         if args.folder:
             raise Problem("--defend names its folder itself, so leave out --folder")
@@ -887,6 +982,9 @@ def handle(args, user, provider):
             "" if args.env == spaces.DEVELOPMENT else ", with no release yet")))
     if args.space is not None:
         user.say("Space: {}".format(args.space))
+    if args.cloud is not None:
+        return command_log.recorded("cloud-" + args.cloud, args.space,
+                                    lambda: cloud_command(args, user))
     if args.restore is not None:  # the one command whose folder must not exist yet
         return command_log.recorded("restore", args.space, lambda: restore_backup(args, user))
     if not os.path.isdir(args.data):
@@ -937,21 +1035,32 @@ def handle(args, user, provider):
     request = args.request if args.request is not None else user.ask("What do you need? ")
     check_input(request, material)
 
-    authority = ContextAuthority(POLICY)
+    authority, providers, azure = ContextAuthority(POLICY), {"ollama": provider}, None
+    if remote:
+        settings = cloud.load()
+        source = cloud.source(request, fixed_requests())
+        azure = providers[cloud.NAME] = cloud.provider(settings)
+        authority = ContextAuthority({USER: POLICY[USER] + sorted(azure.REQUIRED_PERMISSIONS)})
     with TaskLog(os.path.join(args.data, "nova_tasks.db")) as log:
         runtime = NovaRuntime(
-            ProviderRouter({"ollama": provider}), authority=authority, task_log=log,
+            ProviderRouter(providers), authority=authority, task_log=log,
             task_router=open_router(os.path.join(args.data, "nova_router.db")))
         route = runtime.route(request)
         agent = choose(route, user)
         if agent is None:
             user.say("Cancelled. Nothing was run.")
             return 1
-        task = build_task(agent, request, material, user.earlier())
+        if azure and args.mode == cloud.HYBRID and agent not in settings.hybrid:
+            user.say("{} uses the local model: your hybrid list doesn't name it.".format(agent))
+            azure = None
+        # Only this request goes to Azure, never what was said before.
+        task = build_task(agent, request, material, () if azure else user.earlier())
         try:
             runtime.record_route(route, agent, task.task_id)
         except sqlite3.Error as exc:  # learning is optional, the answer is not
             user.say("Your choice was not saved for CIE ({}).".format(type(exc).__name__))
+        if azure:
+            return run_in_azure(azure, settings, source, runtime, authority, log, task, user)
         user.say("Running {}...".format(agent))
         result = run_task(runtime, authority, task, user)
         if agent == "llm" and result.success:
@@ -964,7 +1073,7 @@ def handle(args, user, provider):
 def options(**given):
     """What ``run`` takes from a front end that has no command line."""
     return SimpleNamespace(**{**dict.fromkeys(
-        (*COMMANDS, "request", "file", "folder", "data", "space", "env", "outside")),
+        (*COMMANDS, "mode", "request", "file", "folder", "data", "space", "env", "outside")),
         **given})
 
 
@@ -976,7 +1085,7 @@ def run(args, user, provider):
     except (KeyboardInterrupt, EOFError):
         user.say("\nStopped.")
         return 1
-    except (Problem, ToolRefused, ALIAClientError, RuntimeError, OSError,
+    except (Problem, ToolRefused, ALIAClientError, ProviderError, RuntimeError, OSError,
             sqlite3.DatabaseError) as exc:
         user.problem(printable(str(exc)))
         return 2

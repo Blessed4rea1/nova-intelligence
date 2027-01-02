@@ -17,6 +17,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 | **From start to finish.** NOVA runs as a program of its own, someone types into it, and the model answers over a real connection. A note, a job of several steps, a changed file, an undo, model-written tests in the real sandbox, a backup and a restore follow each other on the same data | `test_whole` |
 | **Cut short.** NOVA is killed while the model writes or while it asks, or the model stops in the middle of a job. Nothing is half done, the records are intact, and the next command works | `test_whole` |
 | **Together.** The terminal, dashboard, monitoring and backups all notice one changed record. What CIE learns is what the next request uses | `test_whole` |
+| **Azure.** NOVA runs as a program of its own against a stand-in for Azure: a question is approved and answered, NOVA is killed while Azure works, and three programs at once can't pass a limit | `test_cloud` |
 | **Attacks.** The model says whatever an attacker wants, on every command and everything the dashboard can start. Nothing happens that you did not allow | `test_attacks`, `test_attacks_page` |
 | **The demo** shows what it says, in a temporary folder that is gone afterwards, and stops if NOVA does something else | `test_demo` |
 | **A real browser** uses the dashboard | `test_page`, `test_outside` |
@@ -36,7 +37,7 @@ These use NOVA as you do. Only the model is a stand-in, since a real one answers
 | Web pages | `orchestration/web.py`, `orchestration/web_text.py` | `test_web` |
 | Memory | `orchestration/memory.py` | `test_memory` |
 | MCP programs | `orchestration/mcp.py`, `orchestration/programs.py` | `test_programs` |
-| Models | `providers/__init__.py`, `providers/contracts.py`, `providers/groq.py`, `providers/nvidia.py`, `providers/ollama.py`, `providers/router.py`, `providers/transport.py`, `providers/usage.py` | `test_providers`, `test_provider_router`, `test_groq` |
+| Models | `cloud.py`, `providers/__init__.py`, `providers/azure.py`, `providers/contracts.py`, `providers/groq.py`, `providers/nvidia.py`, `providers/ollama.py`, `providers/router.py`, `providers/transport.py`, `providers/usage.py` | `test_providers`, `test_provider_router`, `test_groq`, `test_azure_provider`, `test_cloud` |
 | Choosing an agent | `routing/__init__.py`, `routing/__main__.py`, `routing/examples.py`, `routing/router.py` | `test_routing` |
 | CIE | `cie/__init__.py`, `cie/__main__.py`, `cie/agent.py`, `cie/audit_log.py`, `cie/benchmark.py`, `cie/durable.py`, `cie/engine.py`, `cie/guardian.py`, `cie/improve.py`, `cie/integrity.py`, `cie/migrate.py`, `cie/recover.py`, `cie/registry.py`, `cie/store.py`, `cie/telemetry.py` | `test_cie`, `test_cie_durable`, `test_cie_faults`, `test_cie_integrity`, `test_cie_outranked`, `test_cie_registry`, `test_cie_retry`, `test_audit_log` |
 | ALIA | `alia/__init__.py`, `alia/adapter_spec.py`, `alia/client.py`, `alia/contracts.py`, `alia/launcher.py`, `alia/live_test.py`, `alia/process.py`, `alia/sandbox.py`, `alia/session.py`, `orchestration/alia_agent.py` | `test_alia_adapter_spec`, `test_alia_agent`, `test_alia_client`, `test_alia_contracts`, `test_alia_launcher`, `test_alia_live_test`, `test_alia_process`, `test_alia_proxy`, `test_alia_sandbox`, `test_alia_session` |

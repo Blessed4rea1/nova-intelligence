@@ -40,9 +40,13 @@ What could go wrong with NOVA, what stops it, and what doesn't. It describes `py
 | A file leads outside the folders you chose, or to a password | Real paths, no links, chosen folders only, and refused names and contents | `test_files`, `test_changes` |
 | A program changes its tools after you accepted them | It is refused until you look again | `test_programs` |
 | `--defend` looks at or attacks something it shouldn't | It reads only the one folder you name, which you approve, and never runs or contacts anything. Each fix is an exact change you approve, and it won't change NOVA's own code | `test_defence`, `test_attacks.TestPermissions` |
-| Private text reaches a cloud model | The command has no cloud model. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys. `quality --provider groq` sends only its fixed questions | `test_groq`, `test_guardian_critic`, `test_provider_router`, `test_status` |
-| A cloud model costs more than you meant | Groq can't be used without a daily limit, counted before each request is sent. Deleting the count resets it, and NVIDIA has no limit yet | `test_groq` |
-| Something is sent to a cloud model and nobody can tell later | The task log names the provider, and whether it is a cloud one, before anything is sent. `quality --provider groq` keeps a log too, and sends nothing without it | `test_groq`, `test_records` |
+| Private text reaches a cloud model | A command uses one only with `--mode`. Then the text must come from an allowed source, and you approve exactly what is sent, once. Elsewhere it needs `llm:cloud`, is never a fallback, and Guardian stops notes and likely keys. `quality --provider groq` and `azure` send only fixed questions | `test_cloud`, `test_azure_provider`, `test_groq`, `test_guardian_critic`, `test_provider_router`, `test_status` |
+| A cloud model costs more than you meant | Azure can't be used without limits on money, requests and tokens, nor Groq without a daily limit. Both are counted before each request is sent. Deleting the count resets it, and NVIDIA has no limit yet | `test_azure_provider`, `test_cloud`, `test_groq` |
+| Text is swapped after you approved it for Azure, or sent twice | The approval is for a fingerprint of the exact request, works once and ends five minutes after you were asked | `test_azure_provider`, `test_cloud` |
+| Azure's key leaks from NOVA | It is typed hidden and encrypted by Windows. It is in no setting, log, error or backup, and goes only to the address NOVA builds from your resource's name. Redirects are refused | `test_azure_provider`, `test_cloud` |
+| NOVA turns to the cloud because something failed | A failure or refusal ends the command. The local model never leads to Azure, nor the other way round | `test_cloud` |
+| A crash hides what a request cost | The most it can cost is written down before it is sent, and stays until the real figure is known | `test_cloud.TestWhole` |
+| Something is sent to a cloud model and nobody can tell later | The task log names the provider, and whether it is a cloud one, before anything is sent. It also records each approval for Azure. `quality --provider groq` keeps a log too, and sends nothing without it | `test_cloud`, `test_groq`, `test_records` |
 | A backup, restore or check goes unnoticed, or an attempt to cross the spaces | Each is recorded in a log beside `spaces.json`, away from the folder it is about. If that log can't be written, NOVA says so and carries on | `test_command_log`, `test_spaces` |
 | Private text ends up in the records | Only names, sizes, times and results are recorded | `test_attacks`, `test_command_log`, `test_task_log` |
 | A key reaches the repository, an error message or another program | `key_check` searches all of Git's history and the records. Programs NOVA starts get only the settings they need | `test_key_check` |
@@ -158,6 +162,8 @@ All of it is proved by `test_dashboard`, `test_work`, `test_attacks_page`, `test
 - **Another program running as you** can change NOVA's code, databases and records, including the stored end of the hash chain. Keep a copy off this computer.
 - **A program you approve with `--use`** is not contained.
 - **Hostile code inside ALIA** is not contained.
+- **A stolen Azure key.** NOVA's limits stop only NOVA. Whoever has the key can use it until you renew it, up to what Azure allows. Keep Azure's own spending limit on and the deployment's speed limit low.
+- **Wrong prices or a wrong clock.** NOVA works out costs from the prices in `cloud.json`, and the day from this computer's clock. Azure's cost page has the last word.
 - **Unusual secrets.** NOVA recognises common shapes of keys, not every one.
 - **Reaching across spaces on purpose.** They share one Windows account. A program you approve with `--use`, a Git project whose settings point elsewhere, and the `key_check` and `cie` commands are not held to one space.
 - **Someone at your unlocked computer.** NOVA's notes, `nova_memory.db` and ordinary backups are not encrypted. The encrypted backups can be made, but not read, without the password. The key for them can be used by any program running as you.

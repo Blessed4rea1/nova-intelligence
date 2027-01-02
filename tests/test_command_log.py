@@ -96,7 +96,8 @@ class TestCommandLog(AskBase):
         with mock.patch.object(nova.spaces, "choose", side_effect=RuntimeError) as choose:
             self.nova("x")
         args, = choose.call_args.args
-        plain = {"request", "file", "folder", "outside", "model", "data", "space", "env"}
+        plain = {"request", "file", "folder", "outside", "model", "data", "space", "env",
+                 "mode"}
         self.assertEqual(set(vars(args)) - plain, set(actions.COMMANDS))
 
     def test_it_can_be_checked_and_backed_up_like_any_other(self):

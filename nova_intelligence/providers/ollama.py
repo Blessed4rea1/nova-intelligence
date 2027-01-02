@@ -91,6 +91,7 @@ class OllamaProvider(ChatProvider):
         self.timeout = float(timeout)
         # None keeps the model's own setting. 0 makes answers nearly repeatable.
         self.temperature = temperature
+        self.counted = None  # tokens in and out of the last answer, as Ollama counted them
 
     def check(self) -> Mapping[str, Any]:
         """Return the model's details, or raise ProviderError if it can't be used.
@@ -143,6 +144,7 @@ class OllamaProvider(ChatProvider):
             use_environment_proxy=False,
         )
 
+        self.counted = result.get("prompt_eval_count"), result.get("eval_count")
         message = result.get("message")
 
         if not isinstance(message, dict):

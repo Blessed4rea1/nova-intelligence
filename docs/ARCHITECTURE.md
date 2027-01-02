@@ -21,7 +21,7 @@ flowchart TB
     Guardian --> Agents[14 agents that<br>use a model]
     Agents --> Providers[Provider router]
     Providers --> Ollama[(Ollama,<br>this computer)]
-    Providers -.->|only if a task names it<br>and may use it| Cloud[(Groq or NVIDIA)]
+    Providers -.->|only if a task names it<br>and may use it| Cloud[(Azure, Groq or NVIDIA)]
     Orch --> Critic[Critic<br>labels each answer]
     Orch --> Runner[Tool runner<br>asks you]
     Runner --> Tools[Files, web page, sandbox,<br>commands, memory, MCP]
@@ -42,7 +42,8 @@ Dotted lines are used only when you ask for them.
 | Critic | `orchestration/task_critic.py` | Marks an answer `failed` when code can prove it wrong. It never says "correct" |
 | Tools | `orchestration/tools.py` and a file for each kind | The only code that acts, and only after an approval |
 | Workflows and jobs | `orchestration/workflows.py`, `jobs.py` | Fixed orders of agents and tools, and lists of steps you accepted |
-| Providers | `providers/` | Talk to Ollama, and to Groq or NVIDIA if asked |
+| Azure's rules | `cloud.py` | Azure's settings, key and limits, what may be sent there, and your approval |
+| Providers | `providers/` | Talk to Ollama, and to Azure, Groq or NVIDIA if asked |
 | Task router | `routing/` | A small word-counting classifier. It suggests an agent without asking a language model |
 | CIE | `cie/` | Tests changes to settings and keeps the proven ones |
 | ALIA adapter | `alia/` | Starts and talks to a separate copy of ALIA |
@@ -74,6 +75,24 @@ sequenceDiagram
 ```
 
 The model saw text and returned text. It never touched the file, chose the folder or saw a code. If any check fails, or you type anything else, the file stays as it was.
+
+## One request to Azure
+
+Only with `--mode azure`, or `--mode hybrid` for an agent you listed:
+
+```mermaid
+flowchart LR
+    Ask[Your request] --> Rules{Allowed copy,<br>source and agent?}
+    Rules -->|yes| Money{Within<br>every limit?}
+    Money -->|yes| You{You: exactly this<br>text, at this cost?}
+    You -->|code typed| Log[Approval and highest<br>cost written down] --> Azure[(Azure, once)]
+    Azure --> Count[Real cost<br>replaces the highest]
+    Rules -->|no| Stop[Nothing is sent,<br>here or elsewhere]
+    Money -->|no| Stop
+    You -->|anything else| Stop
+```
+
+The mode lasts for one command. A failure ends it, and no other model is tried. Guardian and the provider each check again, so a mistake in one place isn't enough to send something.
 
 ## Who decides what
 
@@ -116,7 +135,8 @@ All of it is in SQLite databases and plain files in the data folder: the current
 | `nova_router.db` | The task router's settings and which agents you chose | The same |
 | `nova_cie.db` | The inquiry router's settings and tests | The same |
 | `nova_memory.db` | Notes you saved. **Not encrypted** | Your Windows account |
-| `nova_usage.db` | How much of a cloud model's daily limit is used | None needed |
+| `nova_usage.db` | How much of a cloud model's limits is used | None needed |
+| `cloud.json`, `cloud-key.json` in `.nova` | Azure's settings and limits, and its key. What was spent is in `nova_usage.db` there, not in the data folder | The key: encrypted by Windows |
 | `.nova-backups` | Earlier versions of files NOVA changed | Fingerprints |
 | `nova_programs.json`, `nova_programs_reviewed.json` | MCP programs you listed, and the tools you accepted | Compared before each use |
 | `.nova` in your user folder | Dashboard sign-in, log of commands, releases, testing and production | Your Windows account |

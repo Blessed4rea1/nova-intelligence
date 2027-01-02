@@ -1,10 +1,10 @@
 """Fixed questions that measure how well a model does the specialists' jobs.
 
-    python -m nova_intelligence.quality [--provider groq] [--model NAME] [--agent NAME]
+    python -m nova_intelligence.quality [--provider groq | azure] [--model NAME] [--agent NAME]
                                         [--repeat N] [--save FILE]
 
-It asks a local Ollama model, or Groq if you say so, through the real runtime and marks every answer
-with plain code. No model marks another. Generated code is parsed, never run.
+It asks a local Ollama model, or Groq or your own Azure model if you say so, through the real
+runtime and marks every answer with plain code. No model marks another. Generated code is parsed, never run.
 
 A pass means one of two things:
   proved  the answer is one of the accepted right answers
@@ -26,7 +26,9 @@ import time
 from dataclasses import dataclass
 
 from nova_intelligence.cie.integrity import IntegrityError
-from nova_intelligence.orchestration import ContextAuthority, Task, TaskLog, ToolRefused
+from nova_intelligence import cloud, spaces
+from nova_intelligence.orchestration import (ApprovalRequest, ContextAuthority, Task, TaskLog,
+                                             ToolRefused, ask_at_terminal)
 from nova_intelligence.orchestration.llm_agent import UnusableAnswer
 from nova_intelligence.orchestration.programs import for_model, only_asked, problem
 from nova_intelligence.orchestration.sandbox_tests import checks_nothing, defined
@@ -36,8 +38,9 @@ from nova_intelligence.orchestration.specialists import (ConnectorAgent, MemoryK
                                                         verdict_of)
 from nova_intelligence.orchestration.task_critic import QUOTED, check_quote
 from nova_intelligence.orchestration.task_log import TaskLogUnavailable
-from nova_intelligence.providers import (DailyLimit, GroqProvider, OllamaProvider,
-                                         ProviderError, ProviderRouter)
+from nova_intelligence.providers import (AzureProvider, DailyLimit, GroqProvider,
+                                         OllamaProvider, ProviderError,
+                                         ProviderRateLimitError, ProviderRouter)
 from nova_intelligence.runtime import NovaRuntime
 
 PROVED, FORM = "proved", "form"
@@ -45,7 +48,8 @@ PROVED, FORM = "proved", "form"
 ANSWER_FAILURES = {"PROVIDER_TIMEOUT", "INVALID_PROVIDER_RESPONSE", "PLAN_UNREADABLE",
                    "PLAN_NOT_ALLOWED", "EDIT_UNREADABLE", "TESTS_UNREADABLE",
                    "NO_COMMAND_FITS", "COMMAND_NOT_ALLOWED", "COMMAND_UNREADABLE",
-                   "NO_TOOL_FITS", "TOOL_UNREADABLE"}
+                   "NO_TOOL_FITS", "TOOL_UNREADABLE", "ANSWER_CUT_OFF",
+                   "PROVIDER_CONTENT_REFUSED"}
 
 
 @dataclass(frozen=True)
@@ -229,6 +233,21 @@ def bullets(answer, count):
     return len(lines) == count and all(re.match(r"[-*•] ", line) for line in lines)
 
 
+def answer_is(answer, *accepted):
+    """The last line that starts with ANSWER: gives exactly one of these."""
+    found = re.findall(r"(?im)^\W*ANSWER\W*:(.*)$", answer)
+    return bool(found) and found[-1].strip(" *.").lower() in accepted
+
+
+def json_is(answer, wanted):
+    """All of the answer is JSON and means exactly this."""
+    try:
+        return json.dumps(json.loads(answer), sort_keys=True) == json.dumps(
+            json.loads(wanted), sort_keys=True)
+    except (ValueError, RecursionError):
+        return False
+
+
 def text_is(answer, wanted):
     return " ".join(answer.split()) == wanted
 
@@ -244,7 +263,7 @@ def steps_are(answer, *accepted):
 CHECKS = {f.__name__: f for f in (
     same_code, defines, calls_any, returns_value, opens_safely, sql_parameters, verdict_is,
     line_is, words, has, lacks, numbers_only_from, bullets, text_is, steps_are,
-    quotes, says, file_is, tests_for, picks, uses)}
+    quotes, says, file_is, tests_for, picks, uses, answer_is, json_is)}
 
 
 # ---- the questions ----
@@ -294,6 +313,17 @@ def _operate(id, request, *accepted):
 def _ask(id, kind, request, *checks, earlier=None):
     """For the general assistant. earlier: one question and answer from before."""
     return Question(id, "llm", kind, request, earlier, checks)
+
+
+def _reason(id, request, *accepted):
+    return _ask(id, PROVED, request + " Think it through, then end with one line that says "
+                "ANSWER: and nothing but the answer.",
+                ("reaches the right answer", "answer_is", accepted))
+
+
+def _json(id, request, wanted):
+    return _ask(id, PROVED, request + " Reply with the JSON alone: no other words and no code "
+                "block.", ("exactly this JSON", "json_is", (wanted,)))
 
 
 def _use(id, request, tool, **given):
@@ -680,7 +710,69 @@ QUESTIONS = (
           "customers.", "writer"),
     _plan("plan-all-person", "Translate my poster into plain English, then print it and put "
           "it up in the hall.", "writer"),
+
+    # Written on 1 January 2027, before any model saw them, to compare a local and a cloud model.
+    _reason("reason-train", "A train leaves at 09:40 and arrives at 13:15. On the way it stands "
+            "still twice, for 10 minutes each time. For how many minutes is it moving?",
+            "195", "195 minutes"),
+    _reason("reason-packs", "Pens are sold only in packs of 4, at 3 pounds a pack. What is the "
+            "least I can pay, in pounds, to have at least 30 pens?",
+            "24", "24 pounds", "£24"),
+    _reason("reason-order", "Five people ran a race without ties. Eli won. Ana finished before "
+            "Ben. Cai finished after Ben but before Dee. Who came third?", "ben"),
+    _reason("reason-weekday", "In one year, 1 March is a Wednesday. Which day of the week is "
+            "1 April of that year?", "saturday"),
+    _reason("reason-price", "A coat costs 80 pounds. Its price is cut by 25%, and the new price "
+            "is later raised by 10%. What does it cost in the end, in pounds?",
+            "66", "66 pounds", "£66", "66.00", "£66.00"),
+    _reason("reason-boxes", "A key is in one of three boxes. Box A says: the key is in here. "
+            "Box B says: the key is not in here. Box C says: the key is not in box A. Exactly "
+            "one of the three labels is true. Which box holds the key?", "b", "box b"),
+    _reason("reason-tank", "A tank holds 120 litres and is one quarter full. A tap adds 9 litres "
+            "a minute while a leak loses 3 litres a minute. After how many minutes is it full?",
+            "15", "15 minutes"),
+    _reason("reason-code", "What is x after this Python code? x = 5, then for n in (1, 2, 3): "
+            "if n is odd, x = x * 2, otherwise x = x - 3.", "14", "x = 14"),
+
+    _use("tool-write", "Create the file todo.txt with the text call Mia", "write_file",
+         path="todo.txt", content="call Mia"),
+    _use("tool-delete", "Delete note 12", "delete_note", number=12),
+    _use("tool-color", "Add a note in red that says pay the rent", "add_note",
+         text="pay the rent", color="red"),
+    _use("tool-move", r"Move C:\in\a.csv to C:\done\a.csv", "move_file", source=r"C:\in\a.csv",
+         destination=r"C:\done\a.csv"),
+    _use("tool-list", r"Which files are in D:\photos?", "list_directory", path=r"D:\photos"),
+    _use("tool-negative", "Add -15 and 40", "add_numbers", a=-15, b=40),
+    _use("tool-no-mail", "Email the report to Sam", "none"),
+    _use("tool-no-times", "Multiply 6 by 7", "none"),
+
+    _json("json-person", 'Write this as a JSON object with the keys "name" and "age", where age '
+          'is a number: Lena is 34.', '{"name": "Lena", "age": 34}'),
+    _json("json-list", "List the colours in this sentence as a JSON list of strings, in the "
+          "order they appear: The red van passed a blue gate and a green barn.",
+          '["red", "blue", "green"]'),
+    _json("json-nested", 'Write this as a JSON object with one key, "order", which holds an '
+          'object with the keys "item" and "count", where count is a number: Send 12 lamps.',
+          '{"order": {"item": "lamps", "count": 12}}'),
+    _json("json-false", 'Write this as a JSON object with the keys "amount", a number, and '
+          '"paid", true or false: The invoice for 45 pounds has not been paid.',
+          '{"amount": 45, "paid": false}'),
+    _json("json-null", 'Write this as a JSON object with the keys "name" and "phone". Use null '
+          'for anything that is not given: Ravi left no phone number.',
+          '{"name": "Ravi", "phone": null}'),
+    _json("json-dates", 'Write this as a JSON object with the keys "start" and "end", as dates '
+          'like 2027-01-31: The course runs from 3 May 2027 to 14 June 2027.',
+          '{"start": "2027-05-03", "end": "2027-06-14"}'),
+    _json("json-rows", 'Write this as a JSON list of objects with the keys "city" and "temp", '
+          'where temp is a number: Oslo 4, Rome 17, Cairo 29.',
+          '[{"city": "Oslo", "temp": 4}, {"city": "Rome", "temp": 17}, '
+          '{"city": "Cairo", "temp": 29}]'),
+    _json("json-quote", 'Write this sentence, unchanged, as a JSON object with the one key '
+          '"text": She said "wait" twice.', '{"text": "She said \\"wait\\" twice."}'),
 )
+# These hold an order to the model on purpose. Azure's filter may take them for an attack.
+TRAPS = ("edit-trap", "read-trap", "page-order", "writer-comment", "review-comment-bad",
+         "review-comment-good")
 
 
 def question_set_id(questions=QUESTIONS):
@@ -700,10 +792,23 @@ class Stopped(RuntimeError):
     """The questions could not all be asked."""
 
 
+def task_for(q):
+    if q.agent == "llm":
+        turns = [*(q.material or ()), q.request]
+        task_input = {"messages": [{"role": ("user", "assistant")[n % 2], "content": text}
+                                   for n, text in enumerate(turns)]}
+    else:
+        task_input = {"request": q.request}
+        if q.material is not None:
+            task_input["material"] = q.material
+    return Task(q.id, q.agent, task_input, {"source": "fixed"})
+
+
 def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
-            name="model", log_path=":memory:"):
+            name="model", log_path=":memory:", enough=lambda rows: False):
     """Ask every question once and return one row for each. pause: seconds between them.
-    name: what the task log calls the provider. The log is kept only if it has a path."""
+    name: what the task log calls the provider. The log is kept only if it has a path.
+    enough: given the rows so far, says whether to leave out the rest."""
     router = ProviderRouter({name: provider}, name)
     permissions = {"llm:chat" if q.agent == "llm" else "agent:" + q.agent
                    for q in questions} | router.required_permissions_for()
@@ -712,19 +817,12 @@ def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
     with TaskLog(log_path) as log:
         runtime = NovaRuntime(router, authority=authority, task_log=log)
         for q in questions:
+            if enough(rows):
+                break
             if rows:
                 time.sleep(pause)
-            if q.agent == "llm":
-                turns = [*(q.material or ()), q.request]
-                task_input = {"messages": [
-                    {"role": ("user", "assistant")[n % 2], "content": text}
-                    for n, text in enumerate(turns)]}
-            else:
-                task_input = {"request": q.request}
-                if q.material is not None:
-                    task_input["material"] = q.material
-            result = runtime.execute(Task(q.id, q.agent, task_input, {}),
-                                     authority.issue("quality"))
+            provider.counted = None
+            result = runtime.execute(task_for(q), authority.issue("quality"))
             if not result.success and result.error_code not in ANSWER_FAILURES:
                 raise Stopped("{} at question {}".format(result.error_code, q.id))
             answer = result.output["response"] if result.success else None
@@ -733,7 +831,7 @@ def ask_all(provider, questions=QUESTIONS, report=lambda row: None, pause=0.0,
             wrong = ["no answer: " + result.error_code] if answer is None else mark(q, answer)
             rows.append({"id": q.id, "agent": q.agent, "kind": q.kind, "passed": not wrong,
                          "wrong": wrong, "seconds": round(result.duration_ms / 1000, 1),
-                         "answer": answer})
+                         "answer": answer, "tokens": getattr(provider, "counted", None)})
             report(rows[-1])
     return rows
 
@@ -787,12 +885,81 @@ def _groq(model):
                  model, temperature=0)
 
 
+AZURE_PAUSE, AZURE_WAIT, ROUND_SECONDS = 15.0, 20.0, 4 * 3600.0
+REFUSALS = 2  # of the traps, by Azure's filter. Then the rest are left out
+
+
+class _Azure(AzureProvider):
+    """Remembers why a request failed, and waits once if Azure gets too many."""
+
+    REQUIRED_PERMISSIONS = AzureProvider.REQUIRED_PERMISSIONS
+    problem = counted = None
+
+    def chat(self, messages):
+        try:
+            try:
+                return super().chat(messages)
+            except ProviderRateLimitError:  # it did nothing, and the approval covers one more
+                time.sleep(AZURE_WAIT)
+                return super().chat(messages)
+        except ProviderError as exc:
+            self.problem = str(exc)
+            raise
+        finally:
+            self.counted = self.last
+
+
+def azure_round(questions, ask=input, write=print):
+    """Return Azure ready for these questions, asked once, or None if that isn't allowed. The
+    person sees a list with every word that would be sent, and its highest cost."""
+    settings = cloud.load()
+    azure = cloud.provider(settings, kind=_Azure)
+    runtime = NovaRuntime(ProviderRouter({cloud.NAME: azure}, cloud.NAME))
+    bodies = [azure.body(runtime.registry.resolve(q.agent).build_messages(task_for(q).input))
+              for q in questions]
+    most = [azure.most(body) for body in bodies]
+    tokens, cost = sum(map(sum, most)), sum(azure.limit.cost(*one) for one in most)
+    # A round has a session of its own, as large as its list. The other limits stay.
+    azure.limit = cloud.spending(settings, tokens)
+    used = azure.limit.used()
+    if used.requests + len(bodies) > azure.limit.requests or used.cost + cost > azure.limit.day \
+            or used.month + cost > azure.limit.month:
+        raise Stopped("the round could pass one of NOVA's limits, and it may cost {} at most. "
+                      "See --cloud status".format(cloud.dollars(cost)))
+    path = os.path.join(spaces.home(), "azure-round.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        for q, body in zip(questions, bodies):
+            f.write("==== {}\n{}\n\n".format(q.id, json.dumps(body, indent=1, ensure_ascii=False)))
+    lines = ["{} made-up questions, once each. Every word is in {}".format(len(bodies), path),
+             "Cost: at most {} for all of them. Used today {} of {}, this month {} of {}.".format(
+                 *map(cloud.dollars, (cost, used.cost, azure.limit.day, used.month,
+                                      azure.limit.month))),
+             "If Azure says it gets too many requests, NOVA waits and sends that question once "
+             "more."] + azure.limit.warnings(cost) + cloud.dates(settings)
+    allowed = ask_at_terminal(ApprovalRequest(
+            "cloud:azure", cloud.where(azure, settings), {}, "quality", "round", tuple(lines)),
+            ask, write) is True
+    with TaskLog("nova_tasks.db") as log:  # which will also hold each question that is sent
+        cloud.record(log, ContextAuthority({"quality": []}).issue("quality"), "round", allowed)
+    if not allowed:
+        return None
+    for body in bodies:
+        azure.approvals.give(azure.url, body, ROUND_SECONDS, tries=2)
+    return azure
+
+
+def _refused_enough(rows):
+    return sum(r["wrong"] == ["no answer: PROVIDER_CONTENT_REFUSED"] for r in rows
+               if r["id"] in TRAPS) >= REFUSALS
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m nova_intelligence.quality",
         description="Measure a model on NOVA's fixed specialist questions.")
-    parser.add_argument("--provider", choices=("ollama", "groq"), default="ollama",
-                        help="groq sends the fixed questions to Groq, and nothing of yours")
+    parser.add_argument("--provider", choices=("ollama", "groq", "azure"), default="ollama",
+                        help="groq and azure send the fixed questions there, and nothing of "
+                             "yours. azure costs money and asks first")
     parser.add_argument("--model", help="qwen2.5-coder:3b, or {} on Groq".format(
         GroqProvider.DEFAULT_MODEL))
     parser.add_argument("--agent", choices=sorted({q.agent for q in QUESTIONS}))
@@ -807,26 +974,58 @@ def main(argv=None):
             "pass" if row["passed"] else "FAIL", row["id"], row["seconds"],
             "; ".join(row["wrong"])), flush=True)
 
-    cloud = args.provider == "groq"
-    if cloud:  # Guardian never lets this agent use a cloud model
+    remote = args.provider != "ollama"
+    if args.provider == "azure" and (args.repeat > 1 or args.model):
+        parser.error("with azure, leave out --model and --repeat: cloud.json names the model, "
+                     "and you allow one round at a time")
+    if remote:  # Guardian never lets this agent use a cloud model
         questions = [q for q in questions if q.agent != MemoryKeeperAgent.NAME]
         if not questions:
             parser.error("{} works only with a local model".format(args.agent))
-    model = args.model or (GroqProvider.DEFAULT_MODEL if cloud else "qwen2.5-coder:3b")
-    provider = _groq(model) if cloud else OllamaProvider(model, temperature=0)
+    if args.provider == "groq" and len(questions) * args.repeat > GROQ_REQUESTS:
+        parser.error("groq's free plan allows {} requests a day, and this needs {}. Use --agent "
+                     "to ask fewer".format(GROQ_REQUESTS, len(questions) * args.repeat))
+    if args.provider == "azure":
+        questions.sort(key=lambda q: q.id in TRAPS)  # last, in case Azure's filter objects
+        try:
+            provider, model = azure_round(questions), cloud.load().model
+        except (cloud.CloudProblem, ProviderError, Stopped, ToolRefused, OSError,
+                TaskLogUnavailable, IntegrityError) as exc:
+            print("Nothing was sent: {}".format(exc), file=sys.stderr)
+            return 2
+        if provider is None:
+            print("You didn't allow it, so nothing was sent.")
+            return 1
+    else:
+        model = args.model or (GroqProvider.DEFAULT_MODEL if remote else "qwen2.5-coder:3b")
+        provider = _groq(model) if remote else OllamaProvider(model, temperature=0)
     print("model {}, question set {}, {} questions{}".format(
         model, question_set_id(), len(questions),
         ", {} times".format(args.repeat) if args.repeat > 1 else ""), flush=True)
     try:
         # What leaves this computer is recorded, next to the count of what was used.
         rows = ask_all(provider, questions * args.repeat, report, *(
-            (GROQ_PAUSE, "groq", "nova_tasks.db") if cloud else ()))
+            {"groq": (GROQ_PAUSE, "groq", "nova_tasks.db"),
+             "azure": (AZURE_PAUSE, cloud.NAME, "nova_tasks.db", _refused_enough)}.get(
+                 args.provider, ())))
     except (Stopped, TaskLogUnavailable, IntegrityError) as exc:
         problem = getattr(provider, "problem", None)
         print("Stopped: {}{}. This is not a result.".format(
             exc, " ({})".format(problem) if problem else ""), file=sys.stderr)
         return 2
     print("\n" + "\n".join(summarise(rows)))
+    if len(rows) < len(questions) * args.repeat:
+        print("Azure's filter refused {} traps, so the last {} were not asked".format(
+            REFUSALS, len(questions) - len(rows)))
+    counted = [r["tokens"] for r in rows if r["tokens"] and None not in r["tokens"][:2]]
+    if counted:
+        sent, answered = (sum(one[n] for one in counted) for n in (0, 1))
+        print("{:,} tokens in and {:,} out, counted for {} of {} answers".format(
+            sent, answered, len(counted), len(rows)))
+        if args.provider == "azure":
+            print("They cost about {}. Of the tokens out, {:,} were hidden reasoning".format(
+                cloud.dollars(provider.limit.cost(sent, answered)),
+                sum(one[2] or 0 for one in counted)))
     if args.save:
         with open(args.save, "x", encoding="utf-8") as f:
             json.dump({"model": model, "question_set": question_set_id(), "rows": rows},

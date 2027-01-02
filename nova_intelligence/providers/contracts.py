@@ -38,6 +38,18 @@ class ProviderLimitReached(ProviderError):
     """The daily limit set for this provider doesn't allow the request. Nothing was sent."""
 
 
+class ProviderBudgetReached(ProviderError):
+    """The provider itself refused, because a spending limit set there is reached."""
+
+
+class ProviderContentRefused(ProviderError):
+    """The provider's own filter refused the text or the answer."""
+
+
+class ProviderNotApproved(ProviderError):
+    """Nobody has just approved this exact request. Nothing was sent."""
+
+
 class ProviderTimeoutError(ProviderError):
     """Provider request timed out."""
 
@@ -56,6 +68,10 @@ class ProviderHTTPError(ProviderError):
 
 class ProviderProtocolError(ProviderError):
     """Provider returned an invalid or unexpected response."""
+
+
+class ProviderAnswerCutOff(ProviderProtocolError):
+    """The answer reached the token limit before its end."""
 
 
 def validate_messages(

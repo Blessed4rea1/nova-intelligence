@@ -10,7 +10,7 @@ python -m nova_intelligence "Which month had the highest sales?" --file sales.cs
 NOVA suggests an agent, waits for you, runs the task on the local Ollama model, and shows the answer with Critic's label.
 
 - **Nothing runs until you confirm.** Type `y`, another agent's name, or `q`. Enter alone does nothing, so the rest of a pasted request can't confirm by accident. When NOVA can't tell which agent fits, you must name one.
-- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with [`--read`](#ask-about-a-document). `planner` is used only by `--do`. It can't use a cloud model, `reviewed-code` or, except with `--alia`, ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
+- **It can use** `coder`, `debugger`, `analyst`, `reviewer`, `writer` and `llm` for general questions, and Document Reader with [`--read`](#ask-about-a-document). `planner` is used only by `--do`. Without [`--mode`](#use-your-own-azure-model) it can't use a cloud model. It can't use `reviewed-code` or, except with `--alia`, ALIA. Only `--edit` and `--undo` can change a file, only `--test` runs code, in a sandbox, and `--operate` runs only listed commands that look. Only `--web` uses the internet, and only `--recall` uses what NOVA remembers. `--do` can do both, in steps you accept. The exception is `--use`: it runs a program you listed, which can do more than NOVA itself can.
 - **One retry, and only if the request never fully reached the model**, for example because Ollama is still starting. After a timeout or a connection lost part-way, the first attempt may still be running, so NOVA doesn't repeat it.
 - **It keeps two databases**, and a third if you use its [memory](#give-nova-a-memory), in the current folder, or in `--data FOLDER`: the task log, `nova_tasks.db`, and the router's own CIE database, `nova_router.db`, created on first use. CIE is told which agent you chose. Neither of these two holds your request, file or answer.
 - `--model NAME` picks another model Ollama has. It must run on this computer. Ollama can also offer models that run on its own servers. NOVA asks Ollama about the model before every request, and sends nothing to one of those (`PROVIDER_NOT_LOCAL`).
@@ -279,3 +279,22 @@ python -m nova_intelligence.key_check
 ```
 
 This looks for keys and passwords in the current Git project, with all its history and commit messages, and in NOVA's records. It shows where one is, never the key itself. `--data FOLDER` names the folder that holds the records. The test suite runs it on this repository, so a key can't be added unnoticed. It knows the common shapes of keys, so it can miss an unusual one. If it finds a real key, replace that key at once: Git still holds it after you delete it.
+
+## Use your own Azure model
+This is not ready for real use. It has been tried only with a stand-in for Azure, works only in the development copy, and sends only NOVA's own made-up test questions.
+
+```powershell
+python -m nova_intelligence --cloud setup
+python -m nova_intelligence --cloud status
+python -m nova_intelligence "What is the capital of Estonia?" --mode azure
+python -m nova_intelligence --cloud off
+```
+
+- **It costs money.** NOVA's limits are in `cloud.json`, in the `.nova` folder of your user folder. They stop only what NOVA sends, so keep Azure's own spending limit on too.
+- **You see everything first.** NOVA shows the exact text, where it goes and the most it can cost. Nothing is sent unless you type the code.
+- **A mode lasts for one command.** `--mode hybrid` offers Azure only to the agents you list under `hybrid` in `cloud.json`. At first that is nobody.
+- **NOVA never changes model by itself.** If Azure fails, it says why and stops. Without `--mode`, nothing about Azure is even read.
+- **Limits** start at $0.30 a day, $1.00 a month and 120 requests a day. NOVA refuses a limit above $2.50 a month, and warns at 50% and 80%. Days are in UTC.
+- **To change the model,** make a new deployment, then change `deployment`, `model`, `retires`, the prices and `prices_checked` in `cloud.json`. NOVA warns 90 days before the model retires and refuses it from that day.
+- **Going back to NOVA 0.1.1** is safe: it ignores these files. It reads `--mode azure` as `--model azure`, which asks Ollama on this computer for a model of that name.
+- **The key** is encrypted for your Windows account. `--cloud off` deletes it here. Renew it in the Azure portal if anyone else may have it.

@@ -89,7 +89,13 @@ Each agent has a total time limit per task: 150 s for `llm` and the specialist a
 | `AGENT_BUSY` | The agent, or another using the same models, is still finishing a task that timed out, so this one did not run |
 | `PROVIDER_NOT_LOCAL` | Ollama would run the model on another computer, so nothing was sent |
 | `PROVIDER_UNREACHABLE` | The request never fully reached the model, so it is safe to send again |
-| `PROVIDER_LIMIT_REACHED` | The request could pass the daily limit you set, so nothing was sent |
+| `PROVIDER_LIMIT_REACHED` | The request could pass a limit you set, so nothing was sent |
+| `PROVIDER_NOT_APPROVED` | Nobody approved this exact request to Azure, so nothing was sent |
+| `PROVIDER_KEY_REFUSED` | The provider refused the key |
+| `PROVIDER_RATE_LIMITED` | The provider gets too many requests |
+| `PROVIDER_BUDGET_REACHED` | The spending limit set at the provider is reached |
+| `PROVIDER_CONTENT_REFUSED` | The provider's own filter refused the text or the answer |
+| `ANSWER_CUT_OFF` | The answer reached its token limit. Nothing of it is used |
 | `PROVIDER_TIMEOUT`, `ALIA_TIMEOUT` | The model or ALIA did not answer within its network timeout |
 
 **A timeout stops the waiting, not the work.** Python can't stop a running thread, so a timed-out request may still finish in the background, and anything it changed stays changed. Check before you repeat it. An agent that never ends stays busy until NOVA restarts. Agents that change files or run commands should do so in a separate process that can be killed.
@@ -135,6 +141,19 @@ Task("t1", "planner", {"request": "...", "provider": "groq"}, {})
 - **It guards against accidents.** Deleting `nova_usage.db` resets it, and other programs using your key aren't counted. Set a limit in your Groq account as well if you add a payment method.
 - **The key** is read from the `GROQ_API_KEY` environment variable and sent only to `api.groq.com`. NOVA doesn't read `.env` files, though Git now ignores them.
 - NVIDIA has no such limit yet.
+
+### Using Azure
+Use the command's [`--mode`](USING.md#use-your-own-azure-model). `cloud.py` joins the parts that `AzureProvider` can't work without:
+
+| Part | What it does |
+|---|---|
+| `SpendLimit` | Counts the most a request can cost before it is sent. Limits money for a day and a month, requests for a day, and tokens for a session |
+| `Approvals` | Holds a fingerprint of each exact request a person approved. `chat` refuses anything else with `PROVIDER_NOT_APPROVED` |
+| `key` | A function that returns the key when it is needed |
+
+- **Permissions:** `llm:cloud` and `llm:azure`. Guardian also wants `"source": "fixed"` or `"typed"` in the task's metadata, which only NOVA's own code should set.
+- **No workflow can use it,** because a workflow's steps carry no source.
+- **Nothing is tried again,** except in the benchmark: if Azure gets too many requests, that question is sent once more.
 
 ### Specialist agents
 Each one has a single job, fixed instructions and its own permission. All use the same model router as `llm`.
@@ -206,6 +225,7 @@ python -m nova_intelligence.cie --agent task_router report
 |---|---|
 | `GUARDIAN_PROVIDER_CHANGED` | A workflow step would use a provider the requester didn't choose, even if they hold `llm:cloud` |
 | `GUARDIAN_SECRET_TO_CLOUD` | The input seems to hold a password, API key or private key and would go to a cloud provider |
+| `GUARDIAN_SOURCE_NOT_ALLOWED` | NOVA's own code didn't mark the text as one that may go to Azure |
 | `GUARDIAN_LOCAL_ONLY` | NOVA's memories would go to a cloud provider. They never do, even for someone who holds `llm:cloud` |
 | `GUARDIAN_FAILED` | Guardian could not check the task, so it did not run |
 

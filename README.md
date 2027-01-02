@@ -61,7 +61,7 @@ NOVA shows which agent it would use and waits. Nothing runs until you type `y`.
 
 - **The model never acts.** It returns text. NOVA's code decides what that text may lead to.
 - **Each approval covers one exact action, once.** You type a new 4-digit code after seeing what will happen.
-- **No automatic use of a cloud model.** The commands and the dashboard use only models on your computer.
+- **No automatic use of a cloud model.** NOVA uses a model on your computer unless a command says `--mode azure` or `--mode hybrid`, and then asks before each request. The dashboard can't.
 - **Everything is recorded**, in logs that show if they were changed. Your messages and the answers are not in them.
 - **Attacks are part of the tests.** A stand-in model says whatever an attacker wants, on every command.
 
@@ -92,7 +92,8 @@ Version 0.1.1, for one person on one computer. It has no accounts for other peop
 | ALIA, a separate personal assistant | Connects through a sandbox copy. Not on the dashboard yet |
 | Releases, encrypted backups, monitoring, access from a phone | Built and tested. Not yet used for real |
 | A demo server in Azure | Scripts tested against a stand-in. Never run in Azure |
-| Cloud models | Your own requests can go to Groq or NVIDIA from Python code only. NVIDIA has never been tried for real |
+| Azure | `--mode azure` is built but has only been tried with a stand-in, never with Azure itself. For now it sends only NOVA's own test questions |
+| Other cloud models | Your own requests can go to Groq or NVIDIA from Python code only. NVIDIA has never been tried for real |
 | Commercial use | **Not ready.** The default model's licence doesn't allow it. See [what is missing](docs/SECURITY.md#before-commercial-use) |
 
 ## Documents

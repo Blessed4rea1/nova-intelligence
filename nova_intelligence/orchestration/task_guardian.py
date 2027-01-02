@@ -10,6 +10,7 @@ This is not CIE's Guardian, which judges changes to an agent's configuration.
 import re
 from collections.abc import Mapping
 
+from nova_intelligence.providers.azure import AZURE_PERMISSION
 from nova_intelligence.providers.contracts import ProviderConfigurationError
 from nova_intelligence.providers.router import CLOUD_PERMISSION
 
@@ -32,6 +33,10 @@ SECRETS = re.compile(
     r"|(?i:api_?key|password|passwd|secret|token)[\"']?\s*[:=]\s*[\"'][^\s\"']{8,}[\"']"
     r"|(?m:^[A-Z0-9_]*(?:KEY|PASSWORD|SECRET|TOKEN)=[^\s\"'(]{8,}\s*$)"
 )
+
+# The agents that may send Azure what you typed. The others work with files, pages, memories or
+# this computer. NOVA's fixed test questions may use any agent that isn't LOCAL_ONLY.
+TYPED_AGENTS = frozenset({"llm", "coder", "debugger", "reviewer", "writer", "analyst", "planner"})
 
 
 def _texts(value):
@@ -67,6 +72,12 @@ class TaskGuardian:
             return ("GUARDIAN_LOCAL_ONLY",
                     "NOVA's memories stay on this computer, so they were not sent to a "
                     "cloud provider")
+        # NOVA's own code says where the text came from. Steps of a workflow never carry it.
+        source = task.metadata.get("source")
+        if AZURE_PERMISSION in needs and source != "fixed" and not (
+                source == "typed" and agent.NAME in TYPED_AGENTS):
+            return ("GUARDIAN_SOURCE_NOT_ALLOWED",
+                    "This text may not go to Azure, so it was not sent")
         if CLOUD_PERMISSION in needs and any(map(SECRETS.search, _texts(task.input))):
             return ("GUARDIAN_SECRET_TO_CLOUD",
                     "The input seems to hold a password or key, so it was not sent to a "
